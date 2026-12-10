@@ -1,0 +1,12 @@
+# Compiled binaries and object files
+*.o
+*.out
+*.exe
+sekret_server
+sekret_client
+build/
+
+# Editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
