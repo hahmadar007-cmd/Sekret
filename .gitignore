@@ -10,3 +10,8 @@ build/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Test and debug output
+__pycache__/
+*.pyc
+vgcore.*
