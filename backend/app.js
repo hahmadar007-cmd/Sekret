@@ -1,7 +1,8 @@
 const express = require('express');
 const { ApiError, sendMessage, validName, validText } = require('./chat');
+const { SessionError } = require('./websocket/connection');
 
-function createApp({ pool, chat, authenticate }) {
+function createApp({ pool, chat, authenticate, activeSessions }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8kb' }));
@@ -22,6 +23,41 @@ function createApp({ pool, chat, authenticate }) {
     if (!member.rowCount) throw new ApiError(403, 'not_a_member');
 
     const { user_id, room_id } = member.rows[0];
+
+    // Prefer the persistent WebSocket TCP session when this user is already
+    // registered with the C server so HTTP does not open a conflicting short-lived USER.
+    if (activeSessions && typeof activeSessions.sendThroughActiveSession === 'function') {
+      try {
+        const reused = await activeSessions.sendThroughActiveSession({ username, room, text });
+        if (reused.handled) {
+          const delivered = reused.delivered;
+          return res.status(201).json({
+            id: delivered.id,
+            created_at: delivered.created_at,
+            room: delivered.room,
+            username: delivered.username,
+            text: delivered.text,
+            sequence: delivered.sequence
+          });
+        }
+      } catch (err) {
+        if (err instanceof SessionError && err.code === 'session_active_different_room') {
+          throw new ApiError(409, 'websocket_session_active');
+        }
+        if (err instanceof SessionError && err.code === 'database_error') {
+          throw new ApiError(503, 'delivered_storage_unconfirmed');
+        }
+        if (err instanceof SessionError) {
+          const status = err.code === 'duplicate_username' ? 409
+            : err.code === 'c_server_busy' ? 503
+            : err.code === 'c_server_timeout' ? 504
+            : 502;
+          throw new ApiError(status, err.code);
+        }
+        throw err;
+      }
+    }
+
     const sequence = await sendMessage(chat, { username, room, text });
     // Delivery already happened. Never resend automatically on a storage failure.
     try {
