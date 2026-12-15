@@ -1,6 +1,8 @@
 const { Pool } = require('pg');
 const { createApp } = require('./app');
 const { validName } = require('./chat');
+const { attachWebSocketServer } = require('./websocket/gateway');
+const { ActiveSessionRegistry } = require('./websocket/connection');
 
 function numberSetting(name, fallback) {
   const n = Number(process.env[name] ?? fallback);
@@ -27,6 +29,33 @@ const chat = {
   timeoutMs: numberSetting('C_TIMEOUT_MS', 3000)
 };
 
+// Prefer Muzammil's auth module when present; otherwise use the lab DEMO_TOKEN substitute.
+// Do not implement a second JWT system here.
+let verifyToken;
+try {
+  ({ verifyToken } = require('./auth'));
+  if (typeof verifyToken !== 'function') {
+    throw new Error('auth.verifyToken is not a function');
+  }
+} catch {
+  verifyToken = async (token) => {
+    if (!DEMO_TOKEN || typeof token !== 'string' || token !== DEMO_TOKEN) {
+      throw new Error('Invalid or expired token');
+    }
+    const result = await pool.query(
+      'SELECT id, username FROM users WHERE username = $1 LIMIT 1',
+      [DEMO_USER]
+    );
+    if (!result.rowCount) {
+      throw new Error('Demo user is not present in the database');
+    }
+    return {
+      userId: String(result.rows[0].id),
+      username: result.rows[0].username
+    };
+  };
+}
+
 // Local lab only. Replace with session middleware when login is merged.
 function authenticate(req, res, next) {
   if (!DEMO_TOKEN || req.get('authorization') !== 'Bearer ' + DEMO_TOKEN) {
@@ -36,12 +65,30 @@ function authenticate(req, res, next) {
   next();
 }
 
+const activeSessions = new ActiveSessionRegistry();
 const port = numberSetting('PORT', 3000);
-const server = createApp({ pool, chat, authenticate }).listen(port, '127.0.0.1', () => {
+const app = createApp({ pool, chat, authenticate, activeSessions });
+const server = app.listen(port, '127.0.0.1', () => {
   console.log('Sekret API listening on 127.0.0.1:' + port);
+  console.log('WebSocket gateway available at ws://127.0.0.1:' + port + '/ws');
 });
+
+const gateway = attachWebSocketServer({
+  server,
+  pool,
+  chat,
+  verifyToken,
+  activeSessions,
+  tcpHost: chat.host,
+  tcpPort: chat.port
+});
+
 function shutdown() {
-  server.close(() => pool.end());
+  Promise.resolve(gateway.close())
+    .catch(() => {})
+    .finally(() => {
+      server.close(() => pool.end());
+    });
 }
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
