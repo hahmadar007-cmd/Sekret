@@ -1,6 +1,6 @@
 # Sekret
 
-Sekret is a C chat server for the Operating Systems Lab. The Sprint 1 build runs on Ubuntu (including WSL 2) and uses POSIX sockets, Linux `epoll`, and a pthread worker pool once the team modules are integrated.
+Sekret is a C chat server for the Operating Systems Lab. The Sprint 1 build runs on Ubuntu (including WSL 2) and uses POSIX sockets, Linux `epoll`, and a pthread worker pool.
 
 ## Build and run on Ubuntu WSL
 
@@ -20,9 +20,7 @@ make check
 ./sekret_server 6060     # optional port
 ```
 
-The setup build accepts and closes TCP connections to verify listener startup. It watches for `SIGINT` and `SIGTERM` and closes its descriptors on exit. `make check` tests TCP connections, a conflicting bind, invalid ports, and shutdown. GitHub Actions runs the same check on pull requests to `main`.
-
-When `network.c`, `client.c`, `room.c`, and `worker_pool.c` are all present, `make` builds the chat server. In that build the check covers framed input, two-room isolation, message order, leaving, invalid lengths, and abrupt disconnects. The setup branch can compile-check the integration code before those modules arrive.
+`make check` exercises the full server, including room isolation, delivery order, invalid frames, disconnects and shutdown. Pull requests run the same check. See [backend setup](backend/README.md) for PostgreSQL, login, WebSockets and history.
 
 ## Terminal chat demo
 
@@ -55,17 +53,7 @@ Use the shared declarations in `server/common.h`, `server/server.h`, `server/net
 - A client sets a username once per connection and can join one room at a time. Named rooms keep their IDs until shutdown. The job stores a snapshot of the room membership, and a room's messages use the same FIFO worker queue. The first message in each room is numbered 1.
 - On shutdown, the server stops reading input, joins the worker threads, then releases sockets and room state.
 
-## Team branches
+## Contributions
 
-| Branch | Owner | Files |
-|---|---|---|
-| `feature/server-setup` | Qasim | `main.c`, `server.c`, shared headers, Makefile, tests, CI and integration |
-| `feature/networking` | Ahmad | `network.c`, `client.c` |
-| `feature/chat-rooms` | Hadi | `room.c` |
-| `feature/worker-pool` | Muzammil | `worker_pool.c` |
+Qasim set up the server and HTTP bridge, Ahmad contributed networking and WebSockets, and Hadi implemented room state and sequencing. OpenAI Codex assisted with setup, integration, workers, authentication, database code, tests and documentation.
 
-After the setup PR is reviewed and merged, bring `main` into your feature branch to get the headers. Run `make check` before pushing, then open a pull request against `main` for another teammate to review.
-
-## AI usage
-
-OpenAI Codex assisted with the interface draft, server setup, build configuration, documentation, and smoke tests.
