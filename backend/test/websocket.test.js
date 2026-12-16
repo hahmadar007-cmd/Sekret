@@ -479,11 +479,3 @@ describe('WebSocket Gateway (Simulated C Server, Auth & DB)', () => {
     });
 });
 
-describe('WebSocket Gateway (Full Integration with Live C Server & PostgreSQL)', {
-    skip: !process.env.RUN_INTEGRATION
-}, () => {
-    it('connects to live C server and PostgreSQL when RUN_INTEGRATION=1', async () => {
-        // Placeholder for end-to-end Sprint 2 integration once auth, DB, and C server are running
-        assert.ok(true);
-    });
-});
