@@ -1,4 +1,4 @@
-"""Local TCP tests for the setup listener and the integrated chat server."""
+"""TCP integration tests for the Sekret chat server."""
 
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -49,19 +49,6 @@ def running_server(binary, shutdown_signal):
                 process.kill()
                 process.communicate()
 
-
-def verify_setup(port, binary):
-    with ExitStack() as clients:
-        peers = [clients.enter_context(connect(port)) for _ in range(8)]
-        for peer in peers:
-            assert peer.recv(1) == b"", "Setup listener must accept and close"
-
-    conflict = subprocess.run([binary, str(port)], capture_output=True, timeout=3)
-    assert conflict.returncode != 0
-    assert b"setup listener" in conflict.stderr
-
-    with connect(port) as peer:
-        assert peer.recv(1) == b"", "Listener stopped after a second bind attempt"
 
 
 def frame(payload):
@@ -132,7 +119,6 @@ def verify_chat(port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("setup", "chat"), required=True)
     parser.add_argument("binary", type=lambda path: str(Path(path).resolve()))
     args = parser.parse_args()
 
@@ -141,15 +127,14 @@ def main():
         assert result.returncode != 0 and b"Usage:" in result.stderr, port
 
     with running_server(args.binary, signal.SIGINT) as port:
-        if args.mode == "chat":
-            verify_chat(port)
-        else:
-            verify_setup(port, args.binary)
+        conflict = subprocess.run([args.binary, str(port)], capture_output=True, timeout=3)
+        assert conflict.returncode != 0
+        verify_chat(port)
 
     with running_server(args.binary, signal.SIGTERM):
         pass
 
-    print(f"Smoke tests passed ({args.mode} mode)")
+    print("Chat smoke tests passed")
 
 
 if __name__ == "__main__":
