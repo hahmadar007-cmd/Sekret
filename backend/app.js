@@ -2,33 +2,80 @@ const express = require('express');
 const { ApiError, sendMessage, validName, validText } = require('./chat');
 const { SessionError } = require('./websocket/connection');
 
-function createApp({ pool, chat, authenticate, activeSessions }) {
+function createApp({ pool, chat, authenticate, activeSessions, routes }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8kb' }));
 
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
+  if (routes) app.use(routes);
+  app.get('/api/rooms/:room/messages', authenticate, async (req, res) => {
+    const { room } = req.params;
+    const { before = null, limit = '50' } = req.query;
+    const id = (v) =>
+      typeof v === 'string' &&
+      /^[1-9][0-9]{0,18}$/.test(v) &&
+      BigInt(v) <= 9223372036854775807n;
+    if (
+      !validName(room) ||
+      !id(limit) ||
+      Number(limit) > 100 ||
+      (before !== null && !id(before))
+    )
+      return res.status(400).json({ error: 'invalid_request' });
+    const {
+      rows: [member],
+    } = await pool.query(
+      `SELECT room_id FROM members JOIN rooms ON rooms.id=room_id
+    WHERE user_id=$1 AND name=$2`,
+      [req.userId, room],
+    );
+    if (!member) return res.status(403).json({ error: 'not_a_member' });
+    const { rows } = await pool.query(
+      `SELECT m.id,r.name AS room,u.username,m.body AS text,m.sequence,m.created_at
+    FROM messages m JOIN rooms r ON r.id=m.room_id JOIN users u ON u.id=m.user_id
+    WHERE m.room_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT $3`,
+      [member.room_id, before, Number(limit) + 1],
+    );
+    const more = rows.length > Number(limit);
+    if (more) rows.pop();
+    res.json({
+      room,
+      messages: rows.reverse(),
+      nextCursor: more ? rows[0].id : null,
+    });
+  });
   app.post('/api/rooms/:room/messages', authenticate, async (req, res) => {
     const { room } = req.params;
     const { username } = req;
     const text = req.body?.text;
     if (!validName(username)) throw new ApiError(401, 'unauthorized');
-    if (!validName(room) || !validText(text)) throw new ApiError(400, 'invalid_message');
+    if (!validName(room) || !validText(text))
+      throw new ApiError(400, 'invalid_message');
 
     const member = await pool.query(
       `SELECT m.user_id, m.room_id FROM members m
        JOIN users u ON u.id = m.user_id JOIN rooms r ON r.id = m.room_id
-       WHERE u.username = $1 AND r.name = $2`, [username, room]);
+       WHERE u.username = $1 AND r.name = $2`,
+      [username, room],
+    );
     if (!member.rowCount) throw new ApiError(403, 'not_a_member');
 
     const { user_id, room_id } = member.rows[0];
 
     // Prefer the persistent WebSocket TCP session when this user is already
     // registered with the C server so HTTP does not open a conflicting short-lived USER.
-    if (activeSessions && typeof activeSessions.sendThroughActiveSession === 'function') {
+    if (
+      activeSessions &&
+      typeof activeSessions.sendThroughActiveSession === 'function'
+    ) {
       try {
-        const reused = await activeSessions.sendThroughActiveSession({ username, room, text });
+        const reused = await activeSessions.sendThroughActiveSession({
+          username,
+          room,
+          text,
+        });
         if (reused.handled) {
           const delivered = reused.delivered;
           return res.status(201).json({
@@ -37,21 +84,28 @@ function createApp({ pool, chat, authenticate, activeSessions }) {
             room: delivered.room,
             username: delivered.username,
             text: delivered.text,
-            sequence: delivered.sequence
+            sequence: delivered.sequence,
           });
         }
       } catch (err) {
-        if (err instanceof SessionError && err.code === 'session_active_different_room') {
+        if (
+          err instanceof SessionError &&
+          err.code === 'session_active_different_room'
+        ) {
           throw new ApiError(409, 'websocket_session_active');
         }
         if (err instanceof SessionError && err.code === 'database_error') {
           throw new ApiError(503, 'delivered_storage_unconfirmed');
         }
         if (err instanceof SessionError) {
-          const status = err.code === 'duplicate_username' ? 409
-            : err.code === 'c_server_busy' ? 503
-            : err.code === 'c_server_timeout' ? 504
-            : 502;
+          const status =
+            err.code === 'duplicate_username'
+              ? 409
+              : err.code === 'c_server_busy'
+                ? 503
+                : err.code === 'c_server_timeout'
+                  ? 504
+                  : 502;
           throw new ApiError(status, err.code);
         }
         throw err;
@@ -64,8 +118,11 @@ function createApp({ pool, chat, authenticate, activeSessions }) {
       const result = await pool.query(
         `INSERT INTO messages (room_id, user_id, body, sequence)
          VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-        [room_id, user_id, text, sequence]);
-      res.status(201).json({ ...result.rows[0], room, username, text, sequence });
+        [room_id, user_id, text, sequence],
+      );
+      res
+        .status(201)
+        .json({ ...result.rows[0], room, username, text, sequence });
     } catch {
       throw new ApiError(503, 'delivered_storage_unconfirmed');
     }
@@ -73,7 +130,8 @@ function createApp({ pool, chat, authenticate, activeSessions }) {
 
   app.use((req, res) => res.status(404).json({ error: 'not_found' }));
   app.use((err, req, res, next) => {
-    if (err instanceof ApiError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof ApiError)
+      return res.status(err.status).json({ error: err.message });
     if (err.status >= 400 && err.status < 500) {
       return res.status(err.status).json({ error: 'invalid_request' });
     }
