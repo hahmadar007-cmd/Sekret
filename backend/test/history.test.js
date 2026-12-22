@@ -322,7 +322,7 @@ test('database failures return 503 without leaking SQL or connection credentials
 
 test('GET history coexists with POST /api/rooms/:room/messages', async (t) => {
   const pool = createMemoryPool();
-  const request = await startHistoryApi(t, { pool, username: 'charlie' });
+  const request = await startHistoryApi(t, { pool, username: 'alice' });
 
   const getRes = await request('/api/rooms/os/messages');
   assert.equal(getRes.status, 200);
