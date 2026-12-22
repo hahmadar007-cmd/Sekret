@@ -1,6 +1,7 @@
 const express = require('express');
 const { ApiError, sendMessage, validName, validText } = require('./chat');
 const { SessionError } = require('./websocket/connection');
+const { createHistoryRouter } = require('./routes/history');
 
 function createApp({ pool, chat, authenticate, activeSessions }) {
   const app = express();
@@ -8,6 +9,7 @@ function createApp({ pool, chat, authenticate, activeSessions }) {
   app.use(express.json({ limit: '8kb' }));
 
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
+  app.use(createHistoryRouter({ pool, authenticate }));
 
   app.post('/api/rooms/:room/messages', authenticate, async (req, res) => {
     const { room } = req.params;
