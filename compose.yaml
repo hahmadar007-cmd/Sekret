@@ -1,0 +1,64 @@
+services:
+  keys:
+    image: node:22-bookworm-slim
+    command:
+      - node
+      - -e
+      - |
+        const fs = require('node:fs')
+        for (const name of ['db','jwt']) {
+          const path = '/keys/' + name
+          if (!fs.existsSync(path)) fs.writeFileSync(path, require('node:crypto').randomBytes(32).toString('hex'), {flag:'wx',mode:0o444})
+        }
+    volumes: [keys:/keys]
+  db:
+    image: postgres:17-alpine
+    depends_on:
+      keys: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_USER: sekret
+      POSTGRES_DB: sekret
+      POSTGRES_PASSWORD_FILE: /keys/db
+    volumes:
+      - keys:/keys:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","sekret","-d","sekret"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  core:
+    build: {context: ., target: core}
+    # The backend and Caddy share this network namespace. Only Caddy is published.
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:8080:80"
+      - "${WEB_BIND:-127.0.0.1}:8443:443"
+    healthcheck:
+      test: ["CMD","bash","-c","exec 3<>/dev/tcp/127.0.0.1/5555"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  api:
+    build: {context: ., target: api}
+    network_mode: service:core
+    depends_on:
+      core: {condition: service_healthy}
+      db: {condition: service_healthy}
+    volumes: [keys:/keys:ro]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+  web:
+    build: {context: ., target: web}
+    network_mode: service:core
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
+    depends_on:
+      api: {condition: service_healthy}
+    volumes: [certs:/data]
+volumes:
+  keys: {}
+  pgdata: {}
+  certs: {}

@@ -1,0 +1,12 @@
+**
+!backend/
+!backend/**
+!server/
+!server/**
+!frontend/
+!frontend/**
+!Makefile
+!Caddyfile
+**/.env*
+**/node_modules
+**/dist
