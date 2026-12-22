@@ -166,6 +166,23 @@ class ActiveSessionRegistry {
     }
 
     /**
+     * Returns sorted usernames of active, non-closed sessions currently in a room.
+     *
+     * @param {string} room
+     * @returns {string[]}
+     */
+    getOnlineUsersInRoom(room) {
+        if (!room) return [];
+        const users = [];
+        for (const session of this.sessions.values()) {
+            if (!session.closed && session.currentRoom === room) {
+                users.push(session.username);
+            }
+        }
+        return users.sort();
+    }
+
+    /**
      * Reusable helper for HTTP message submission (coordination with Qasim):
      * If the user has an active WebSocket TCP session in the target room,
      * sends through that persistent TCP connection instead of opening a conflicting
