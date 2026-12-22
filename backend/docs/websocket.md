@@ -69,6 +69,27 @@ Success:
 
 The C server allows one active room per TCP connection.
 
+## Room presence
+
+Clients that want real-time room presence updates backed by `ActiveSessionRegistry` can opt in when joining:
+
+```json
+{ "type": "join", "room": "os", "presence": true }
+```
+
+or send `{ "type": "presence" }` after joining. Subscribed clients receive:
+
+```json
+{
+  "type": "presence",
+  "room": "os",
+  "online": ["alice", "bob"],
+  "count": 2
+}
+```
+
+whenever members join, leave, or disconnect from that room.
+
 ## Sending and receiving messages
 
 Send:

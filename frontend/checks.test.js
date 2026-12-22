@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { search, format, number, validName } from "./phone.js";
+import {
+  applyIncomingBroadcast,
+  buildWebSocketUrl,
+  computeBackoffMs,
+  markPendingUncertainOnDisconnect,
+  mergeHistoryMessages,
+  validateAndNormalizeDraft,
+} from "./chatProtocol.js";
 import { readFileSync } from "node:fs";
 test("search by country or calling code", () => {
   assert.equal(search("Pakistan")[0].id, "PK");
@@ -21,4 +29,96 @@ test("manifest icon dimensions", () => {
     const png = readFileSync("public" + icon.src);
     assert.equal(icon.sizes, png.readUInt32BE(16) + "x" + png.readUInt32BE(20));
   }
+});
+test("WebSocket URL uses ws/wss without tokens", () => {
+  assert.equal(
+    buildWebSocketUrl({ protocol: "http:", host: "localhost:8080" }),
+    "ws://localhost:8080/ws",
+  );
+  assert.equal(
+    buildWebSocketUrl({ protocol: "https:", host: "sekret.example" }),
+    "wss://sekret.example/ws",
+  );
+});
+test("draft validation handles multiline, emoji, and 512-byte limit", () => {
+  const empty = validateAndNormalizeDraft("   \n\t ");
+  assert.equal(empty.ok, false);
+  assert.equal(empty.reason, "empty");
+
+  const multi = validateAndNormalizeDraft("Hello\nworld 🚀");
+  assert.equal(multi.ok, true);
+  assert.equal(multi.hadNewlines, true);
+  assert.equal(multi.text, "Hello world 🚀");
+  assert.equal(multi.bytes, 16);
+
+  const tooLong = validateAndNormalizeDraft("🔥".repeat(129));
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.reason, "too_long");
+});
+test("backoff is bounded exponential", () => {
+  assert.equal(computeBackoffMs(0, () => 0), 1000);
+  assert.equal(computeBackoffMs(2, () => 0), 4000);
+  assert.equal(computeBackoffMs(10, () => 0), 15000);
+});
+test("broadcast reconciliation isolates rooms and avoids duplicates", () => {
+  const initial = [
+    {
+      clientId: "local-1",
+      room: "general",
+      username: "alice",
+      text: "ping",
+      wireText: "ping",
+      status: "pending",
+    },
+    {
+      clientId: "local-2",
+      room: "general",
+      username: "alice",
+      text: "ping",
+      wireText: "ping",
+      status: "pending",
+    },
+  ];
+  const wrongRoom = applyIncomingBroadcast(
+    initial,
+    { room: "os", sequence: "1", username: "bob", text: "secret" },
+    { currentRoom: "general", currentUsername: "alice" },
+  );
+  assert.equal(wrongRoom.messages.length, 2);
+
+  const firstAck = applyIncomingBroadcast(
+    initial,
+    { room: "general", sequence: "10", username: "alice", text: "ping" },
+    { currentRoom: "general", currentUsername: "alice" },
+  );
+  assert.equal(firstAck.matchedPending, true);
+  assert.equal(firstAck.messages[0].status, "confirmed");
+  assert.equal(firstAck.messages[1].status, "pending");
+
+  const dup = applyIncomingBroadcast(
+    firstAck.messages,
+    { room: "general", sequence: "10", username: "alice", text: "ping" },
+    { currentRoom: "general", currentUsername: "alice" },
+  );
+  assert.equal(dup.added, false);
+  assert.equal(dup.messages.length, 2);
+});
+test("history merge and disconnect uncertainty preserve accuracy", () => {
+  const uncertain = markPendingUncertainOnDisconnect([
+    { clientId: "p1", room: "general", status: "pending", text: "hi" },
+    { clientId: "c1", room: "general", status: "confirmed", text: "ok" },
+  ]);
+  assert.equal(uncertain[0].status, "uncertain");
+  assert.equal(uncertain[1].status, "confirmed");
+
+  const merged = mergeHistoryMessages(
+    uncertain,
+    [
+      { id: 1, room: "general", username: "bob", text: "old", sequence: "1" },
+      { id: 2, room: "os", username: "bob", text: "other", sequence: "1" },
+    ],
+    "general",
+  );
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].text, "old");
 });

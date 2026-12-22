@@ -477,5 +477,75 @@ describe('WebSocket Gateway (Simulated C Server, Auth & DB)', () => {
         assert.equal(b1.text, 'coalesced');
         assert.equal(b2.text, 'coalesced #2');
     });
+
+    it('15. Room presence tracks real connected sessions and isolates rooms', async () => {
+        const { ws: alice } = await authClient('token-alice');
+        alice.sendJson({ type: 'join', room: 'os', presence: true });
+        assert.deepEqual(await alice.nextMessage(), { type: 'joined', room: 'os' });
+        assert.deepEqual(await alice.nextMessage(), {
+            type: 'presence',
+            room: 'os',
+            online: ['alice'],
+            count: 1
+        });
+
+        const { ws: charlie } = await authClient('token-charlie');
+        charlie.sendJson({ type: 'join', room: 'lab', presence: true });
+        assert.deepEqual(await charlie.nextMessage(), { type: 'joined', room: 'lab' });
+        assert.deepEqual(await charlie.nextMessage(), {
+            type: 'presence',
+            room: 'lab',
+            online: ['charlie'],
+            count: 1
+        });
+
+        const { ws: bob } = await authClient('token-bob');
+        bob.sendJson({ type: 'join', room: 'os', presence: true });
+        assert.deepEqual(await bob.nextMessage(), { type: 'joined', room: 'os' });
+        assert.deepEqual(await bob.nextMessage(), {
+            type: 'presence',
+            room: 'os',
+            online: ['alice', 'bob'],
+            count: 2
+        });
+        assert.deepEqual(await alice.nextMessage(), {
+            type: 'presence',
+            room: 'os',
+            online: ['alice', 'bob'],
+            count: 2
+        });
+
+        bob.sendJson({ type: 'leave' });
+        assert.deepEqual(await bob.nextMessage(), { type: 'left', room: 'os' });
+        assert.deepEqual(await alice.nextMessage(), {
+            type: 'presence',
+            room: 'os',
+            online: ['alice'],
+            count: 1
+        });
+    });
+
+    it('16. Simultaneous messages preserve room sequence order', async () => {
+        const { ws: alice } = await authClient('token-alice');
+        const { ws: bob } = await authClient('token-bob');
+
+        alice.sendJson({ type: 'join', room: 'os' });
+        bob.sendJson({ type: 'join', room: 'os' });
+        await alice.nextMessage();
+        await bob.nextMessage();
+
+        alice.sendJson({ type: 'message', text: 'from-alice' });
+        bob.sendJson({ type: 'message', text: 'from-bob' });
+
+        const a1 = await alice.nextMessage();
+        const a2 = await alice.nextMessage();
+        const b1 = await bob.nextMessage();
+        const b2 = await bob.nextMessage();
+
+        assert.deepEqual([a1.sequence, a2.sequence], ['1', '2']);
+        assert.deepEqual([b1.sequence, b2.sequence], ['1', '2']);
+        assert.equal(a1.text, b1.text);
+        assert.equal(a2.text, b2.text);
+    });
 });
 
