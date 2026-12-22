@@ -31,7 +31,7 @@ Success:
 }
 ```
 
-The gateway trusts only `verifyToken` (Muzammil's auth module, or the lab `DEMO_TOKEN` substitute). Client-supplied usernames are ignored.
+The gateway trusts only `verifyToken` from auth.js. Client-supplied usernames are ignored.
 
 After auth the gateway registers with the C server:
 
@@ -68,6 +68,27 @@ Success:
 ```
 
 The C server allows one active room per TCP connection.
+
+## Room presence
+
+Clients that want real-time room presence updates backed by `ActiveSessionRegistry` can opt in when joining:
+
+```json
+{ "type": "join", "room": "os", "presence": true }
+```
+
+or send `{ "type": "presence" }` after joining. Subscribed clients receive:
+
+```json
+{
+  "type": "presence",
+  "room": "os",
+  "online": ["alice", "bob"],
+  "count": 2
+}
+```
+
+whenever members join, leave, or disconnect from that room.
 
 ## Sending and receiving messages
 
@@ -126,7 +147,7 @@ Common `error` codes:
 
 1. Start PostgreSQL, the C chat server, and `node --env-file=.env server.js` from `backend/`.
 2. In Postman create a WebSocket request to `ws://127.0.0.1:3000/ws`.
-3. Connect, then send the auth JSON with a valid token (`DEMO_TOKEN` in lab mode, or a real JWT once auth is merged).
+3. Connect, then send the auth JSON with a valid token from POST /api/auth/login.
 4. Send join / message / leave frames as shown above.
 5. Open a second WebSocket tab as another member of the same room to observe live broadcasts.
 
@@ -136,9 +157,9 @@ Postman's HTTP collection still covers `POST /api/rooms/:room/messages`. If that
 
 1. Install dependencies: `cd backend && npm ci`
 2. Wire-up is already in `server.js` via `attachWebSocketServer({ server, pool, chat, verifyToken, activeSessions })`.
-3. Provide `verifyToken(token) -> { userId, username }` from Muzammil's module (`backend/auth.js`). Until that lands, the demo token path looks up `DEMO_USER` in PostgreSQL.
+3. Set JWT_SECRET and initialize the database as documented in backend/README.md.
 4. Share `ActiveSessionRegistry` with Qasim's HTTP send path (already passed into `createApp`) so concurrent HTTP sends do not fight the C server's single-username rule.
-5. Simulated automated tests: `npm test` (mock C server + mock pool). Full live integration: set `RUN_INTEGRATION=1` once auth, schema, and the C server are running together.
+5. Run npm test and the live checks in backend/README.md.
 
 ### Module layout
 

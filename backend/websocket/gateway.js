@@ -94,6 +94,29 @@ function attachWebSocketServer(options) {
         maxPayload
     });
 
+    const clientState = new Map();
+
+    const broadcastPresence = (room) => {
+        if (!room) return;
+        const online = activeSessions.getOnlineUsersInRoom(room);
+        const payload = {
+            type: 'presence',
+            room,
+            online,
+            count: online.length
+        };
+        for (const [clientWs, meta] of clientState.entries()) {
+            if (
+                meta.presenceSubscribed &&
+                meta.session &&
+                !meta.session.closed &&
+                meta.session.currentRoom === room
+            ) {
+                meta.send(payload);
+            }
+        }
+    };
+
     const heartbeatTimer = heartbeatIntervalMs > 0
         ? setInterval(() => {
             for (const client of wss.clients) {
@@ -129,6 +152,9 @@ function attachWebSocketServer(options) {
             if (cleanedUp) return;
             cleanedUp = true;
 
+            const previousRoom = session ? session.currentRoom : null;
+            clientState.delete(ws);
+
             if (authTimer) {
                 clearTimeout(authTimer);
                 authTimer = null;
@@ -140,6 +166,9 @@ function attachWebSocketServer(options) {
                 session.close('client_disconnected');
             }
             session = null;
+            if (previousRoom) {
+                broadcastPresence(previousRoom);
+            }
         };
 
         const send = (payload) => {
@@ -150,6 +179,13 @@ function attachWebSocketServer(options) {
                 cleanup();
             });
         };
+
+        const meta = {
+            presenceSubscribed: false,
+            session: null,
+            send
+        };
+        clientState.set(ws, meta);
 
         const rejectAndClose = (errorCode, message, closeCode = 1008) => {
             send(formatWsError(errorCode, message));
@@ -276,6 +312,7 @@ function attachWebSocketServer(options) {
                     });
 
                     session = newSession;
+                    meta.session = newSession;
                     registeredUsername = username;
                     activeSessions.register(username, newSession);
 
@@ -306,9 +343,31 @@ function attachWebSocketServer(options) {
             // Authenticated command handling
             try {
                 if (msg.type === 'join') {
+                    if (msg.presence === true) {
+                        meta.presenceSubscribed = true;
+                    }
+                    const previousRoom = session.currentRoom;
                     const room = await session.joinRoom(msg.room);
                     if (!cleanedUp) {
                         send({ type: 'joined', room });
+                        if (previousRoom && previousRoom !== room) {
+                            broadcastPresence(previousRoom);
+                        }
+                        broadcastPresence(room);
+                    }
+                    return;
+                }
+
+                if (msg.type === 'presence') {
+                    meta.presenceSubscribed = true;
+                    if (!cleanedUp && session.currentRoom) {
+                        const online = activeSessions.getOnlineUsersInRoom(session.currentRoom);
+                        send({
+                            type: 'presence',
+                            room: session.currentRoom,
+                            online,
+                            count: online.length
+                        });
                     }
                     return;
                 }
@@ -317,6 +376,7 @@ function attachWebSocketServer(options) {
                     const room = await session.leaveRoom();
                     if (!cleanedUp) {
                         send({ type: 'left', room });
+                        broadcastPresence(room);
                     }
                     return;
                 }

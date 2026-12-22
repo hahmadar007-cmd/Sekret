@@ -1,0 +1,39 @@
+name: App foundation
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Strict C build and socket tests
+        run: make check CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -g"
+      - name: Client tests and production build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Validate and start services
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS http://localhost:8080/health
+          curl -fsS http://localhost:8080/manifest.webmanifest | grep standalone
+      - name: API tests and live chat through the proxy
+        run: |
+          docker compose exec -T api sh -ec '
+            export TEST_DATABASE_URL=postgresql://sekret:$(cat /keys/db)@db:5432/sekret TEST_C_PORT=5555
+            npm test
+            export DATABASE_URL=$TEST_DATABASE_URL PORT=80 TEST_PASSWORD=$(node -p "require(\"crypto\").randomBytes(16).toString(\"hex\")")
+            node live.js'
+      - name: Clean up the ephemeral CI stack
+        if: always()
+        run: docker compose down -v
