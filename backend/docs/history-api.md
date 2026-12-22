@@ -1,31 +1,40 @@
-# Message History API
+# SEKRET — Message History API
 
-Coexists with `POST /api/rooms/:room/messages` and uses the shared PostgreSQL pool and authentication middleware injected into `createApp`.
+Retrieves previously persisted chat messages for an authenticated member of a room using cursor pagination.
 
 ## Endpoint
 
-```http
-GET /api/rooms/:room/messages
-```
+`GET /api/rooms/:room/messages`
 
-Requires the existing authentication middleware to populate a valid `req.username` and checks room membership in PostgreSQL before returning any rows.
+Coexists with `POST /api/rooms/:room/messages` in [app.js](../app.js).
+
+## Authentication & Authorization
+
+- Requires the existing `authenticate` middleware (which sets `req.username`).
+- Verifies that `req.username` belongs to `:room` via the `members` table before returning any messages.
 
 ## Query Parameters
 
 | Parameter | Type | Default | Constraints |
 |---|---|---|---|
-| `limit` | positive integer | `50` | `1` to `100` |
-| `before` | positive integer (`BIGINT` string) | none | `1` to `9223372036854775807` (exclusive cursor on `messages.id`) |
+| `limit` | Positive integer | `50` | `1` to `100` |
+| `before` | Positive integer string (message `id`) | omitted | Signed 64-bit `BIGINT` (`1` to `9223372036854775807`) |
 
-Examples:
+PostgreSQL fetches the newest matching rows (`ORDER BY m.id DESC LIMIT limit + 1`), then the API reverses the selected page so messages are returned in chronological order (`oldest -> newest`).
 
-- `GET /api/rooms/os/messages`
-- `GET /api/rooms/os/messages?limit=20`
-- `GET /api/rooms/os/messages?limit=20&before=150`
+## Example Requests
 
-Messages are fetched newest-first from PostgreSQL using `idx_messages_room_id_id_desc` (`ORDER BY msg.id DESC LIMIT $n`), then reversed into chronological order for display.
+```http
+GET /api/rooms/os/messages
+Authorization: Bearer <token>
+```
 
-## Response (`200 OK`)
+```http
+GET /api/rooms/os/messages?limit=20&before=150
+Authorization: Bearer <token>
+```
+
+## Success Response (`200 OK`)
 
 ```json
 {
@@ -44,27 +53,18 @@ Messages are fetched newest-first from PostgreSQL using `idx_messages_room_id_id
 }
 ```
 
-- `text` maps to the `messages.body` column in PostgreSQL.
-- `id` and `sequence` are returned as decimal strings to avoid JavaScript precision loss for `BIGINT` and `NUMERIC(20,0)`.
-- `nextCursor` is the oldest `id` in the returned page when older messages exist, otherwise `null`. Pass `before=<nextCursor>` to load the previous page.
-- A valid room with no messages returns `200 OK` with `"messages": []` and `"nextCursor": null`.
-- `password_hash` and other private account fields are never selected or returned.
+- `id` and `sequence` are returned as strings so PostgreSQL `BIGINT` and `NUMERIC(20, 0)` values never lose precision in JavaScript.
+- `text` maps to the `messages.body` column.
+- When older messages exist before the returned page, `nextCursor` equals `messages[0].id`. Pass `?before=<nextCursor>` to load the previous page.
+- A valid room with no messages returns HTTP `200` with `"messages": []` and `"nextCursor": null`.
 
 ## Error Responses
 
-| Status | Body | Meaning |
+| Status | Error Code | Reason |
 |---|---|---|
-| `400` | `{ "error": "invalid_room" }` | Room name fails `/^[A-Za-z0-9_-]{1,32}$/` |
-| `400` | `{ "error": "invalid_pagination" }` | `limit` or `before` is invalid or out of range |
-| `401` | `{ "error": "unauthorized" }` | Missing, invalid, or rejected authentication |
-| `403` | `{ "error": "not_a_member" }` | Authenticated user is not a member of the requested room |
-| `503` | `{ "error": "database_unavailable" }` | PostgreSQL query failed (no raw SQL or credentials exposed) |
+| `400` | `invalid_room` / `invalid_pagination` | Invalid room name, `limit`, or `before` cursor |
+| `401` | `unauthorized` | Missing or invalid authentication |
+| `403` | `not_a_member` | Authenticated user is not a member of `:room` |
+| `503` | `database_unavailable` | PostgreSQL pool is unavailable or query failed |
 
-## Router Integration
-
-`backend/routes/history.js` exports `createHistoryRouter({ pool, authenticate })` and is mounted in `backend/app.js`:
-
-```js
-const { createHistoryRouter } = require('./routes/history');
-app.use(createHistoryRouter({ pool, authenticate }));
-```
+Raw SQL errors, connection strings, and credentials are never included in API responses.

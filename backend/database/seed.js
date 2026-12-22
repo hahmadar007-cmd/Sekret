@@ -1,21 +1,10 @@
-'use strict';
-
-const fs = require('node:fs');
-const path = require('node:path');
+const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
 
 const BCRYPT_COST = 12;
-const PLACEHOLDER_HASH = '!DISABLED-SEED-ACCOUNT-RUN-SEED-JS!';
 
-const SEED_USERS = [
-  { username: 'alice', envVar: 'SEED_PASSWORD_ALICE' },
-  { username: 'bob', envVar: 'SEED_PASSWORD_BOB' },
-  { username: 'charlie', envVar: 'SEED_PASSWORD_CHARLIE' },
-  { username: 'qasim', envVar: 'SEED_PASSWORD_QASIM' }
-];
-
+const SEED_USERS = ['alice', 'bob', 'charlie', 'qasim'];
 const SEED_ROOMS = ['os', 'general', 'programming'];
-
 const SEED_MEMBERSHIPS = [
   ['alice', 'os'],
   ['alice', 'general'],
@@ -28,148 +17,194 @@ const SEED_MEMBERSHIPS = [
   ['qasim', 'programming']
 ];
 
-const SEED_MESSAGES = [
-  ['os', 'alice', 'Welcome to the OS Lab room!', '1', '2026-12-15T10:00:00.000Z'],
-  ['os', 'bob', 'Thanks Alice, testing the C server framing now.', '2', '2026-12-15T10:01:00.000Z'],
-  ['os', 'qasim', 'Confirmed: POST /api/rooms/os/messages persisted cleanly.', '3', '2026-12-15T10:02:00.000Z'],
-  ['general', 'alice', 'Sprint 2 PostgreSQL schema is ready for review.', '1', '2026-12-15T10:05:00.000Z'],
-  ['general', 'charlie', 'Looks great, let us verify history pagination next.', '2', '2026-12-15T10:06:00.000Z'],
-  ['programming', 'bob', 'Remember C sequence numbers reset on daemon restart.', '1', '2026-12-15T10:10:00.000Z'],
-  ['programming', 'charlie', 'Right, always paginate using the PostgreSQL message id.', '2', '2026-12-15T10:11:00.000Z']
+const SAMPLE_MESSAGES = [
+  {
+    room: 'os',
+    username: 'alice',
+    body: 'Welcome to the os room!',
+    sequence: '1',
+    createdAt: '2026-12-15T12:00:00.000Z'
+  },
+  {
+    room: 'os',
+    username: 'bob',
+    body: 'C server epoll loop and room state look good.',
+    sequence: '2',
+    createdAt: '2026-12-15T12:01:00.000Z'
+  },
+  {
+    room: 'os',
+    username: 'qasim',
+    body: 'PostgreSQL persistence and HTTP API are ready.',
+    sequence: '3',
+    createdAt: '2026-12-15T12:02:00.000Z'
+  },
+  {
+    room: 'general',
+    username: 'alice',
+    body: 'Hello everyone in general.',
+    sequence: '1',
+    createdAt: '2026-12-15T12:03:00.000Z'
+  },
+  {
+    room: 'general',
+    username: 'charlie',
+    body: 'Good luck with Sprint 2 testing!',
+    sequence: '2',
+    createdAt: '2026-12-15T12:04:00.000Z'
+  },
+  {
+    room: 'programming',
+    username: 'bob',
+    body: 'Remember to keep C payloads within 512 UTF-8 bytes.',
+    sequence: '1',
+    createdAt: '2026-12-15T12:05:00.000Z'
+  },
+  {
+    room: 'programming',
+    username: 'qasim',
+    body: 'Use parameterized SQL queries across all endpoints.',
+    sequence: '2',
+    createdAt: '2026-12-15T12:06:00.000Z'
+  }
 ];
 
-function loadPasswordsFromEnv(env = process.env) {
-  const shared = env.SEED_DEV_PASSWORD;
+function resolveSeedPasswords(env = process.env) {
+  const fallback = env.SEED_DEFAULT_PASSWORD;
   const passwords = {};
-  const missing = [];
-  for (const { username, envVar } of SEED_USERS) {
-    const value = env[envVar] || shared;
-    if (!value || typeof value !== 'string') {
-      missing.push(envVar);
-    } else {
-      passwords[username] = value;
+  for (const username of SEED_USERS) {
+    const envName = `SEED_${username.toUpperCase()}_PASSWORD`;
+    const value = env[envName] || fallback;
+    if (typeof value !== 'string' || value.length < 8 || Buffer.byteLength(value) > 72) {
+      throw new Error(
+        `Set ${envName} or SEED_DEFAULT_PASSWORD (8-72 UTF-8 bytes) before running seed.js`
+      );
     }
-  }
-  if (missing.length) {
-    throw new Error(
-      `Missing development password environment variable(s): ${missing.join(', ')} (or set SEED_DEV_PASSWORD).`
-    );
+    passwords[username] = value;
   }
   return passwords;
 }
 
-function loadBcrypt() {
-  try {
-    return require('bcryptjs');
-  } catch {
-    throw new Error('bcryptjs is required for seed.js. Install it with: npm install bcryptjs');
+async function hashUserPasswords(passwords) {
+  const hashed = [];
+  for (const username of SEED_USERS) {
+    const password = passwords[username];
+    if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) {
+      throw new Error(`Invalid seed password length for ${username} (expected 8-72 UTF-8 bytes)`);
+    }
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+    hashed.push({ username, passwordHash });
   }
+  return hashed;
 }
 
-async function seedDatabase({ pool, bcrypt, passwords, updatePasswords = false }) {
-  for (const { username } of SEED_USERS) {
-    const passwordHash = await bcrypt.hash(passwords[username], BCRYPT_COST);
-    if (updatePasswords) {
-      await pool.query(
-        `INSERT INTO users (username, password_hash)
-         VALUES ($1, $2)
-         ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
-        [username, passwordHash]
-      );
-    } else {
-      await pool.query(
+async function runSeedQueries(client, userHashes, includeSampleMessages) {
+  await client.query('BEGIN');
+  try {
+    for (const { username, passwordHash } of userHashes) {
+      await client.query(
         `INSERT INTO users (username, password_hash)
          VALUES ($1, $2)
          ON CONFLICT (username) DO UPDATE
-         SET password_hash = EXCLUDED.password_hash
-         WHERE users.password_hash = $3`,
-        [username, passwordHash, PLACEHOLDER_HASH]
+           SET password_hash = EXCLUDED.password_hash`,
+        [username, passwordHash]
       );
     }
-  }
 
-  for (const name of SEED_ROOMS) {
-    await pool.query(
-      'INSERT INTO rooms (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
-      [name]
-    );
-  }
+    for (const roomName of SEED_ROOMS) {
+      await client.query(
+        `INSERT INTO rooms (name)
+         VALUES ($1)
+         ON CONFLICT (name) DO NOTHING`,
+        [roomName]
+      );
+    }
 
-  for (const [username, roomName] of SEED_MEMBERSHIPS) {
-    await pool.query(
-      `INSERT INTO members (user_id, room_id)
-       SELECT u.id, r.id
-       FROM users u
-       JOIN rooms r ON r.name = $2
-       WHERE u.username = $1
-       ON CONFLICT (user_id, room_id) DO NOTHING`,
-      [username, roomName]
-    );
-  }
+    for (const [username, roomName] of SEED_MEMBERSHIPS) {
+      await client.query(
+        `INSERT INTO members (user_id, room_id)
+         SELECT u.id, r.id
+         FROM users u
+         JOIN rooms r ON r.name = $2
+         WHERE u.username = $1
+         ON CONFLICT (user_id, room_id) DO NOTHING`,
+        [username, roomName]
+      );
+    }
 
-  for (const [roomName, username, body, sequence, createdAt] of SEED_MESSAGES) {
-    await pool.query(
-      `INSERT INTO messages (room_id, user_id, body, sequence, created_at)
-       SELECT r.id, u.id, $3, $4::numeric(20,0), $5::timestamptz
-       FROM rooms r
-       JOIN users u ON u.username = $2
-       WHERE r.name = $1
-         AND NOT EXISTS (
-           SELECT 1
-           FROM messages m
-           WHERE m.room_id = r.id
-             AND m.user_id = u.id
-             AND m.body = $3
-             AND m.sequence = $4::numeric(20,0)
-             AND m.created_at = $5::timestamptz
-         )`,
-      [roomName, username, body, sequence, createdAt]
-    );
+    if (includeSampleMessages) {
+      for (const msg of SAMPLE_MESSAGES) {
+        await client.query(
+          `INSERT INTO messages (room_id, user_id, body, sequence, created_at)
+           SELECT r.id, u.id, $3, $4::numeric(20, 0), $5::timestamptz
+           FROM rooms r
+           JOIN users u ON u.username = $2
+           WHERE r.name = $1
+             AND NOT EXISTS (
+               SELECT 1
+               FROM messages m
+               WHERE m.room_id = r.id
+                 AND m.user_id = u.id
+                 AND m.sequence = $4::numeric(20, 0)
+                 AND m.body = $3
+             )`,
+          [msg.room, msg.username, msg.body, msg.sequence, msg.createdAt]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
   }
 }
 
-async function runCli() {
-  const { DATABASE_URL, SEED_UPDATE_PASSWORDS } = process.env;
-  if (!DATABASE_URL) {
-    throw new Error('Set DATABASE_URL before running database/seed.js');
+async function seedDatabase(db, options = {}) {
+  const passwords = options.passwords || resolveSeedPasswords(options.env || process.env);
+  const includeSampleMessages = options.includeSampleMessages !== false;
+  const userHashes = await hashUserPasswords(passwords);
+
+  const isPool = typeof db.connect === 'function' && typeof db.totalCount === 'number';
+  if (isPool) {
+    const client = await db.connect();
+    try {
+      await runSeedQueries(client, userHashes, includeSampleMessages);
+    } finally {
+      client.release();
+    }
+    return;
   }
-  const passwords = loadPasswordsFromEnv(process.env);
-  const bcrypt = loadBcrypt();
-  const pool = new Pool({
-    connectionString: DATABASE_URL,
-    connectionTimeoutMillis: 2500,
-    statement_timeout: 10000,
-    query_timeout: 12000
-  });
+
+  await runSeedQueries(db, userHashes, includeSampleMessages);
+}
+
+async function main() {
+  if (!process.env.DATABASE_URL) {
+    throw new Error('Set DATABASE_URL before running seed.js');
+  }
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    await seedDatabase({
-      pool,
-      bcrypt,
-      passwords,
-      updatePasswords: SEED_UPDATE_PASSWORDS === 'true'
-    });
-    console.log('Seed completed successfully (users, rooms, memberships, sample messages).');
+    await seedDatabase(pool);
+    console.log('Seed data applied successfully');
   } finally {
     await pool.end();
   }
 }
 
 if (require.main === module) {
-  runCli().catch(err => {
-    console.error('Seed failed:', err.message);
+  main().catch((err) => {
+    console.error(err.message);
     process.exitCode = 1;
   });
 }
 
 module.exports = {
   BCRYPT_COST,
-  PLACEHOLDER_HASH,
   SEED_USERS,
   SEED_ROOMS,
   SEED_MEMBERSHIPS,
-  SEED_MESSAGES,
-  loadPasswordsFromEnv,
-  seedDatabase,
-  seedSqlPath: path.join(__dirname, 'seed.sql'),
-  readSeedSql: () => fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf8')
+  SAMPLE_MESSAGES,
+  resolveSeedPasswords,
+  seedDatabase
 };
