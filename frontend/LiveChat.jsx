@@ -8,9 +8,12 @@ import {
   RefreshCw,
   SendHorizontal,
   Smile,
+  Plus,
+  Timer,
   Users,
   WifiOff,
 } from "lucide-react";
+import { MessageContent, ShareOptions, useHistorySync } from "./SharedItems";
 import { Button, Notice } from "./ui";
 import {
   MAX_MESSAGE_BYTES,
@@ -76,6 +79,11 @@ export default function LiveChat({
   const [onlineUsers, setOnlineUsers] = useState(null);
   const [reconnectTick, setReconnectTick] = useState(0);
 
+  const [revision, sync] = useState(0);
+  const [options, showOptions] = useState(false);
+  const [file, setFile] = useState(null);
+  const [ttl, setTtl] = useState(0);
+  const [sharing, setSharing] = useState(false);
   const [draft, setDraft] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -97,6 +105,19 @@ export default function LiveChat({
     }
     return null;
   }, [decryptMessage, room]);
+
+  useHistorySync({
+    messages,
+    setMessages,
+    roomName,
+    api,
+    joined: connState === "joined" && !offline,
+    nearBottomRef,
+    decryptHook,
+    revision,
+    setNextCursor,
+    onError: setError,
+  });
 
   const scrollToBottom = (behavior = "smooth") => {
     const el = listRef.current;
@@ -269,6 +290,7 @@ export default function LiveChat({
         }
 
         if (frame.type === "message") {
+          sync((n) => n + 1);
           const isIncoming = frame.username !== currentUsername;
           setMessages((prev) => {
             const res = applyIncomingBroadcast(prev, frame, {
@@ -289,7 +311,10 @@ export default function LiveChat({
         if (frame.type === "error") {
           const msgText = formatErrorMessage(frame.error, frame.message);
           setError(msgText);
-          if (frame.error === "c_server_timeout" || frame.error === "database_error") {
+          if (
+            frame.error === "c_server_timeout" ||
+            frame.error === "database_error"
+          ) {
             setMessages((prev) => markPendingUncertainOnDisconnect(prev));
           } else if (
             frame.error === "empty_message" ||
@@ -409,9 +434,38 @@ export default function LiveChat({
     }
   }
 
-  function handleSend(event) {
+  async function handleSend(event) {
     event?.preventDefault();
     if (offline || connState !== "joined") return;
+    if (sharing) return;
+    if (file || ttl) {
+      if (!file && !draftCheck.ok) {
+        setError("Enter a message of up to 512 bytes.");
+        return;
+      }
+      if (encryptMessage || decryptHook) {
+        setError("Sharing is unavailable with this encryption provider.");
+        return;
+      }
+      setSharing(true);
+      setError("");
+      try {
+        await api(
+          "/rooms/" + roomName + "/items",
+          file ? { file, ttl } : { body: { text: draftCheck.text, ttl } },
+        );
+        if (!file) setDraft("");
+        setFile(null);
+        setTtl(0);
+        showOptions(false);
+        sync((n) => n + 1);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSharing(false);
+      }
+      return;
+    }
     if (!draftCheck.ok) {
       if (draftCheck.reason === "too_long") {
         setError(
@@ -483,8 +537,7 @@ export default function LiveChat({
     if (connState === "joined" && Array.isArray(onlineUsers)) {
       if (onlineUsers.length === 0) return "No active members";
       const preview = onlineUsers.slice(0, 3).join(", ");
-      const extra =
-        onlineUsers.length > 3 ? ` +${onlineUsers.length - 3}` : "";
+      const extra = onlineUsers.length > 3 ? ` +${onlineUsers.length - 3}` : "";
       return `${onlineUsers.length} online · ${preview}${extra}`;
     }
     if (connState === "reconnecting") return "Reconnecting…";
@@ -564,7 +617,9 @@ export default function LiveChat({
             </div>
           ) : messages.length === 0 ? (
             <div className="chat-empty-state">
-              <p>No messages in {roomLabel} yet. Send the first message below.</p>
+              <p>
+                No messages in {roomLabel} yet. Send the first message below.
+              </p>
             </div>
           ) : (
             messages.map((msg) => {
@@ -572,18 +627,33 @@ export default function LiveChat({
               const time = formatMessageTime(msg.created_at);
               const key =
                 msg.clientId ||
-                (msg.id !== undefined ? `db-${msg.id}` : `ws-${msg.sequence}-${msg.username}`);
+                (msg.id !== undefined
+                  ? `db-${msg.id}`
+                  : `ws-${msg.sequence}-${msg.username}`);
               return (
                 <article
                   key={key}
                   className={`chat-bubble-row ${outgoing ? "outgoing" : "incoming"}`}
                 >
-                  <div className={`chat-bubble ${outgoing ? "outgoing" : "incoming"}`}>
+                  <div
+                    className={`chat-bubble ${outgoing ? "outgoing" : "incoming"}`}
+                  >
                     {!outgoing && (
                       <span className="chat-sender">@{msg.username}</span>
                     )}
-                    <p className="chat-text">{msg.text}</p>
+                    <MessageContent
+                      msg={msg}
+                      api={api}
+                      offline={offline}
+                      onError={setError}
+                    />
                     <footer className="chat-meta">
+                      {msg.expires_at && (
+                        <span className="timer-label">
+                          <Timer size={12} /> Expires{" "}
+                          {new Date(msg.expires_at).toLocaleTimeString()}
+                        </span>
+                      )}
                       {time && <time dateTime={msg.created_at}>{time}</time>}
                       {outgoing && (
                         <span
@@ -650,7 +720,34 @@ export default function LiveChat({
         </div>
       )}
 
+      {(options || file || ttl > 0) && (
+        <ShareOptions
+          file={file}
+          setFile={setFile}
+          ttl={ttl}
+          setTtl={setTtl}
+          disabled={sharing || offline}
+          onError={setError}
+        />
+      )}
+      {sharing && <span role="status">Sending…</span>}
       <form className="chat-composer" onSubmit={handleSend}>
+        <Button
+          className="icon chat-emoji-toggle"
+          aria-label="Attachment and timer"
+          aria-expanded={options}
+          onClick={() => {
+            showOptions(!options);
+            setShowEmoji(false);
+            if (options) {
+              setTtl(0);
+              setFile(null);
+            }
+          }}
+          disabled={sharing || offline}
+        >
+          {ttl > 0 ? <Timer size={20} /> : <Plus size={21} />}
+        </Button>
         <Button
           className="icon chat-emoji-toggle"
           aria-label="Toggle emoji picker"
@@ -668,15 +765,17 @@ export default function LiveChat({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleComposerKeyDown}
             placeholder={
-              offline
-                ? "Offline — live chat paused"
-                : connState === "joined"
-                  ? `Message ${roomLabel}…`
-                  : "Connecting to room…"
+              file
+                ? "Send file"
+                : offline
+                  ? "Offline — live chat paused"
+                  : connState === "joined"
+                    ? `Message ${roomLabel}…`
+                    : "Connecting to room…"
             }
             aria-label={`Message ${roomLabel}`}
             enterKeyHint="send"
-            disabled={offline}
+            disabled={offline || sharing || Boolean(file)}
           />
           <div className="chat-composer-hint">
             {draftCheck.hadNewlines && (
@@ -694,8 +793,13 @@ export default function LiveChat({
         <Button
           type="submit"
           className="chat-send-btn"
-          disabled={offline || connState !== "joined" || !draftCheck.ok}
-          aria-label="Send message"
+          disabled={
+            offline ||
+            connState !== "joined" ||
+            sharing ||
+            (!file && !draftCheck.ok)
+          }
+          aria-label={file ? "Send file" : "Send message"}
         >
           {offline ? <WifiOff size={18} /> : <SendHorizontal size={18} />}
         </Button>

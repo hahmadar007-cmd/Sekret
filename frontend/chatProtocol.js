@@ -100,7 +100,9 @@ const FRIENDLY_ERRORS = {
 };
 
 export function formatErrorMessage(code, fallback) {
-  return FRIENDLY_ERRORS[code] || fallback || "Unable to complete chat request.";
+  return (
+    FRIENDLY_ERRORS[code] || fallback || "Unable to complete chat request."
+  );
 }
 
 function safeDecrypt(text, decryptText) {
@@ -119,13 +121,15 @@ function messageKey(msg) {
 }
 
 function compareMessages(a, b) {
-  const aId = a.id !== undefined && a.id !== null ? Number(a.id) : null;
-  const bId = b.id !== undefined && b.id !== null ? Number(b.id) : null;
-  if (aId !== null && bId !== null && !Number.isNaN(aId) && !Number.isNaN(bId)) {
-    return aId - bId;
+  if (a.id != null && b.id != null) {
+    return BigInt(a.id) < BigInt(b.id)
+      ? -1
+      : BigInt(a.id) > BigInt(b.id)
+        ? 1
+        : 0;
   }
-  if (aId !== null && bId === null) return -1;
-  if (aId === null && bId !== null) return 1;
+  if (a.id != null) return -1;
+  if (b.id != null) return 1;
   const aTime = a.created_at ? Date.parse(a.created_at) : 0;
   const bTime = b.created_at ? Date.parse(b.created_at) : 0;
   if (aTime !== bTime) return aTime - bTime;
@@ -164,6 +168,11 @@ export function mergeHistoryMessages(
       text: safeDecrypt(raw.text, decryptText),
       status: "confirmed",
     };
+    // Only replace an unkeyed live echo with a newly observed database row.
+    // A daemon restart can reuse an old sequence for an identical message.
+    if (msg.id != null && !confirmedMap.has(messageKey(msg))) {
+      confirmedMap.delete(messageKey({ ...msg, id: null }));
+    }
     confirmedMap.set(messageKey(msg), msg);
   }
 
@@ -211,6 +220,7 @@ export function applyIncomingBroadcast(
 
   const duplicate = next.some(
     (m) =>
+      m.id == null &&
       m.status === "confirmed" &&
       m.room === frame.room &&
       String(m.sequence ?? "") === sequence &&
