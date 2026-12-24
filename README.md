@@ -2,7 +2,7 @@
 
 ## Mobile app (Sprint 3)
 
-Run `docker compose up --build` and open http://localhost:8080. See [the handoff](FOUNDATION.md) for secure phone setup, test results and module contracts. Qasim owns the PWA and onboarding, Ahmad live chat, Hadi rooms and history, and Muzammil authentication and privacy. Codex assisted development and testing. Local checks passed for C, 24 backend tests, 4 frontend tests and Chromium onboarding. Physical mobile installation is pending.
+Run `docker compose up --build` and open http://localhost:8080. See [the handoff](FOUNDATION.md) for secure phone setup, test results and module contracts. Qasim owns the PWA and onboarding, Ahmad live chat, Hadi rooms and history, and Muzammil authentication and privacy. Codex assisted development and testing. The [conversation handoff](CONVERSATIONS.md) covers public groups, direct chats, history, unread counts, timed messages and file sharing. Local checks passed for C, 26 backend tests, 10 frontend tests and two Chromium sessions. Physical mobile installation is pending.
 
 Sekret is a C chat server for the Operating Systems Lab. The Sprint 1 build runs on Ubuntu (including WSL 2) and uses POSIX sockets, Linux `epoll`, and a pthread worker pool.
 
