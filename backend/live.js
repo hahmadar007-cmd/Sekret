@@ -78,7 +78,8 @@ async function run() {
   } else assert.equal(mode, 'restart');
   const token = await login('alice');
   const rows = (
-    await db.query('SELECT id,body,sequence FROM messages ORDER BY id')
+    await db.query(`SELECT id,body,sequence FROM messages
+      WHERE room_id=(SELECT id FROM rooms WHERE name='general') ORDER BY id`)
   ).rows;
   assert.deepEqual(
     rows.map((r) => r.body),
@@ -108,6 +109,10 @@ run()
   .finally(() => {
     clients.forEach((ws) => ws.terminate());
     return db.end();
+  })
+  .then(() => {
+    // Use the same disposable stack and test accounts as the CI smoke run.
+    if (!process.argv[2]) return require('./verify-conversations').verify();
   })
   .catch((e) => {
     console.error(e);
