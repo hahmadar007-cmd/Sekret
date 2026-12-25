@@ -9,6 +9,10 @@ import {
   mergeHistoryMessages,
   validateAndNormalizeDraft,
 } from "./chatProtocol.js";
+import {
+  buildHistoryPath,
+  filterExpiredMessages,
+} from "./useMessageHistory.js";
 import { readFileSync } from "node:fs";
 test("search by country or calling code", () => {
   assert.equal(search("Pakistan")[0].id, "PK");
@@ -150,5 +154,28 @@ test("new history replaces a live echo without losing a past daemon's identical 
   assert.deepEqual(
     merged.map((m) => m.id),
     [old.id, saved.id],
+  );
+});
+test("history helper builds cursor paths and filters expired messages", () => {
+  assert.equal(
+    buildHistoryPath("os", { limit: 30 }),
+    "/rooms/os/messages?limit=30",
+  );
+  assert.equal(
+    buildHistoryPath("os", { limit: 20, before: "150" }),
+    "/rooms/os/messages?limit=20&before=150",
+  );
+  const now = Date.parse("2026-12-23T12:00:00.000Z");
+  const active = filterExpiredMessages(
+    [
+      { id: "1", text: "keep", expires_at: null },
+      { id: "2", text: "gone", expires_at: "2026-12-23T11:59:59.000Z" },
+      { id: "3", text: "live", expires_at: "2026-12-23T12:00:30.000Z" },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    active.map((m) => m.id),
+    ["1", "3"],
   );
 });
