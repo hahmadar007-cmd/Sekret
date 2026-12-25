@@ -1,0 +1,272 @@
+main.shell {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: max(8px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+.shell.mailbox header,
+.shell.thread header,
+.room-title,
+.share-controls,
+.share-controls label,
+.file-choice,
+.download-file,
+.timer-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shell.mailbox header,
+.shell.thread header {
+  margin: 0;
+  min-height: 46px;
+}
+.shell header b,
+.room-info strong,
+.room-info span,
+.file-choice span,
+.chat-presence span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell header b {
+  font-size: 14px;
+  color: var(--muted);
+}
+.shell header button:last-child,
+.file-choice button {
+  margin-left: auto;
+}
+.shell .plain {
+  font-size: 14px;
+  min-height: 44px;
+  margin-top: 0;
+}
+.room-title,
+.share-controls {
+  justify-content: space-between;
+}
+.room-title {
+  margin: 24px 0 18px;
+}
+.room-title h1 {
+  font-size: clamp(23px, 6.5vw, 32px);
+}
+.room-title .new-group,
+.inbox .join {
+  min-height: 44px;
+  gap: 4px;
+  border-radius: 24px;
+  font-size: 14px;
+  padding: 8px 15px;
+}
+.inbox .join {
+  background: #e1f5e7;
+  color: var(--primary);
+  padding-inline: 20px;
+}
+.inbox .group-form {
+  margin: 16px 0;
+  background: #edf6ee;
+  padding: 16px;
+  border-radius: 16px;
+  gap: 9px;
+}
+.group-form small,
+.share-box small {
+  color: var(--muted);
+}
+.find-room {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-bottom: 12px;
+  color: var(--muted);
+}
+.find-room svg {
+  position: absolute;
+  left: 15px;
+}
+.find-room input {
+  margin: 0;
+  padding-left: 45px;
+  min-height: 48px;
+  background: #eef4ef;
+  border: none;
+}
+.inbox .room-row {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  width: 100%;
+  padding: 15px 3px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #e4ece5;
+}
+button.room-row:hover {
+  background: #f0f7f2;
+}
+.room-info,
+.room-activity {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.room-info {
+  flex: 1;
+}
+.room-info span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.room-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--mint);
+  background: var(--primary);
+}
+.room-avatar.group {
+  color: var(--primary);
+  background: #dcefe1;
+}
+.room-activity {
+  justify-items: end;
+  color: var(--muted);
+  font-size: 12px;
+}
+.room-activity b {
+  padding: 2px 6px;
+  min-width: 22px;
+  text-align: center;
+  color: white;
+  border-radius: 14px;
+  background: var(--primary);
+}
+.inbox h2 {
+  font-size: 14px;
+  margin: 30px 0 3px;
+  color: var(--primary);
+}
+.shell.thread {
+  display: flex;
+  flex-direction: column;
+  height: min(100dvh, var(--visible, 100dvh));
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+.offline + .thread {
+  height: calc(min(100dvh, var(--visible, 100dvh)) - 72px);
+}
+.thread .chat-surface {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  gap: 7px;
+  margin: 0;
+}
+.thread .chat-header {
+  padding: 6px 3px 10px;
+  border: 0;
+  background: transparent;
+}
+.thread .chat-emoji-toggle,
+.thread .chat-send-btn {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+}
+.thread .chat-composer {
+  padding: 6px;
+  gap: 5px;
+  align-items: center;
+}
+.thread .chat-composer textarea {
+  font-size: 16px;
+  font-weight: 400;
+}
+.thread .chat-composer-hint {
+  display: none;
+}
+.thread .chat-input-wrap:focus-within .chat-composer-hint {
+  display: flex;
+}
+.thread .chat-bubble-row,
+.thread .chat-older-wrap {
+  flex-shrink: 0;
+}
+.share-box {
+  padding: 2px 12px 8px;
+  border-radius: 14px;
+  background: #edf6ef;
+}
+.share-controls label {
+  color: var(--primary);
+  gap: 3px;
+}
+.share-box small,
+.download-file small {
+  display: block;
+}
+.share-controls select {
+  height: 44px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.share-box input[hidden] {
+  display: none;
+}
+.download-file {
+  background: none;
+  border: none;
+  font-weight: 600;
+  padding: 0;
+  text-align: left;
+  min-height: 44px;
+  color: inherit;
+}
+.download-file span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.timer-label {
+  gap: 3px;
+}
+.thread .chat-meta {
+  flex-wrap: wrap;
+}
+@media (max-width: 390px) {
+  main.shell {
+    padding-inline: max(10px, env(safe-area-inset-left))
+      max(10px, env(safe-area-inset-right));
+  }
+  .thread .chat-composer {
+    gap: 3px;
+    padding: 4px;
+  }
+}
+@media (max-height: 500px) {
+  .thread .chat-header,
+  .thread .chat-composer-hint,
+  .share-box > small {
+    display: none !important;
+  }
+  .thread .chat-surface {
+    gap: 3px;
+  }
+  .thread .chat-composer textarea {
+    max-height: 46px;
+  }
+}

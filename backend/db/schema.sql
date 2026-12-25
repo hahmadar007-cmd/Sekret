@@ -23,4 +23,45 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS room_history ON messages(room_id,id DESC);
 CREATE INDEX IF NOT EXISTS room_members ON members(room_id,user_id);
+
+-- Existing Sprint 2 rooms remain public. A sorted pair identifies one DM.
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS private_pair text;
+CREATE UNIQUE INDEX IF NOT EXISTS one_dm ON rooms(private_pair) WHERE private_pair IS NOT NULL;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS read_through bigint NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+CREATE INDEX IF NOT EXISTS message_expiry ON messages(expires_at) WHERE expires_at IS NOT NULL;
+
+-- Keep binary data outside the message scan and the 512 byte C frame.
+CREATE TABLE IF NOT EXISTS shared_items (
+ ref text PRIMARY KEY,
+ room_id bigint NOT NULL REFERENCES rooms(id),
+ user_id bigint NOT NULL REFERENCES users(id),
+ message_id bigint UNIQUE REFERENCES messages(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+ filename text, content bytea, caption text,
+ ttl integer NOT NULL CHECK(ttl IN (0,30,300,3600,86400)),
+ staged_at timestamptz NOT NULL DEFAULT now(),
+ CHECK ((filename IS NULL) = (content IS NULL)),
+ CHECK (octet_length(content) BETWEEN 1 AND 5242880),
+ CHECK (octet_length(caption) BETWEEN 1 AND 512),
+ CHECK (content IS NOT NULL OR (caption IS NOT NULL AND ttl > 0))
+);
+CREATE INDEX IF NOT EXISTS pending_items ON shared_items(staged_at) WHERE message_id IS NULL;
+
+-- Both HTTP and persistent WS sessions insert messages after a C echo.
+-- Bind a staged item exactly once in that same transaction. A repeated
+-- reference, even in another room, never grants access to the original.
+CREATE OR REPLACE FUNCTION bind_shared_item() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE lifetime integer;
+BEGIN
+ UPDATE shared_items SET message_id=NEW.id
+ WHERE ref=NEW.body AND user_id=NEW.user_id AND room_id=NEW.room_id AND message_id IS NULL
+ RETURNING ttl INTO lifetime;
+ IF lifetime > 0 THEN
+   NEW.expires_at := NEW.created_at + make_interval(secs => lifetime);
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS link_item ON messages;
+CREATE TRIGGER link_item BEFORE INSERT ON messages FOR EACH ROW
+ WHEN (NEW.body LIKE '~sekret:%') EXECUTE FUNCTION bind_shared_item();
 COMMIT;

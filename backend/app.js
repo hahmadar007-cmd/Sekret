@@ -9,7 +9,18 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
 
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
+  app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
   if (routes) app.use(routes);
+  require('./conversations').installConversations(
+    app,
+    pool,
+    authenticate,
+    activeSessions,
+    deliver,
+  );
   app.get('/api/rooms/:room/messages', authenticate, async (req, res) => {
     const { room } = req.params;
     const { before = null, limit = '50' } = req.query;
@@ -33,9 +44,11 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
     );
     if (!member) return res.status(403).json({ error: 'not_a_member' });
     const { rows } = await pool.query(
-      `SELECT m.id,r.name AS room,u.username,m.body AS text,m.sequence,m.created_at
+      `SELECT m.id,r.name AS room,u.username,m.body AS text,m.sequence,m.created_at,
+    m.expires_at,i.filename,octet_length(i.content) AS bytes,i.caption
     FROM messages m JOIN rooms r ON r.id=m.room_id JOIN users u ON u.id=m.user_id
-    WHERE m.room_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT $3`,
+    LEFT JOIN shared_items i ON i.message_id=m.id
+    WHERE m.room_id=$1 AND (m.expires_at IS NULL OR m.expires_at>now()) AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT $3`,
       [member.room_id, before, Number(limit) + 1],
     );
     const more = rows.length > Number(limit);
@@ -46,7 +59,8 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
       nextCursor: more ? rows[0].id : null,
     });
   });
-  app.post('/api/rooms/:room/messages', authenticate, async (req, res) => {
+  app.post('/api/rooms/:room/messages', authenticate, deliver);
+  async function deliver(req, res) {
     const { room } = req.params;
     const { username } = req;
     const text = req.body?.text;
@@ -126,7 +140,7 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
     } catch {
       throw new ApiError(503, 'delivered_storage_unconfirmed');
     }
-  });
+  }
 
   app.use((req, res) => res.status(404).json({ error: 'not_found' }));
   app.use((err, req, res, next) => {

@@ -9,6 +9,10 @@ import {
   mergeHistoryMessages,
   validateAndNormalizeDraft,
 } from "./chatProtocol.js";
+import {
+  buildHistoryPath,
+  filterExpiredMessages,
+} from "./useMessageHistory.js";
 import { readFileSync } from "node:fs";
 test("search by country or calling code", () => {
   assert.equal(search("Pakistan")[0].id, "PK");
@@ -56,9 +60,18 @@ test("draft validation handles multiline, emoji, and 512-byte limit", () => {
   assert.equal(tooLong.reason, "too_long");
 });
 test("backoff is bounded exponential", () => {
-  assert.equal(computeBackoffMs(0, () => 0), 1000);
-  assert.equal(computeBackoffMs(2, () => 0), 4000);
-  assert.equal(computeBackoffMs(10, () => 0), 15000);
+  assert.equal(
+    computeBackoffMs(0, () => 0),
+    1000,
+  );
+  assert.equal(
+    computeBackoffMs(2, () => 0),
+    4000,
+  );
+  assert.equal(
+    computeBackoffMs(10, () => 0),
+    15000,
+  );
 });
 test("broadcast reconciliation isolates rooms and avoids duplicates", () => {
   const initial = [
@@ -121,4 +134,48 @@ test("history merge and disconnect uncertainty preserve accuracy", () => {
   );
   assert.equal(merged.length, 3);
   assert.equal(merged[0].text, "old");
+});
+test("new history replaces a live echo without losing a past daemon's identical sequence", () => {
+  const echo = {
+    room: "os",
+    username: "lee",
+    sequence: "1",
+    text: "hello",
+    status: "confirmed",
+  };
+  const old = { ...echo, id: "9007199254740992" };
+  const saved = { ...echo, id: "9007199254740993" };
+  const live = applyIncomingBroadcast([old], echo, {
+    currentRoom: "os",
+    currentUsername: "sam",
+  }).messages;
+  assert.equal(live.length, 2);
+  const merged = mergeHistoryMessages(live, [old, saved], "os");
+  assert.deepEqual(
+    merged.map((m) => m.id),
+    [old.id, saved.id],
+  );
+});
+test("history helper builds cursor paths and filters expired messages", () => {
+  assert.equal(
+    buildHistoryPath("os", { limit: 30 }),
+    "/rooms/os/messages?limit=30",
+  );
+  assert.equal(
+    buildHistoryPath("os", { limit: 20, before: "150" }),
+    "/rooms/os/messages?limit=20&before=150",
+  );
+  const now = Date.parse("2026-12-23T12:00:00.000Z");
+  const active = filterExpiredMessages(
+    [
+      { id: "1", text: "keep", expires_at: null },
+      { id: "2", text: "gone", expires_at: "2026-12-23T11:59:59.000Z" },
+      { id: "3", text: "live", expires_at: "2026-12-23T12:00:30.000Z" },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    active.map((m) => m.id),
+    ["1", "3"],
+  );
 });
