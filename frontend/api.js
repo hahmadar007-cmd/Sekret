@@ -19,7 +19,7 @@ const errors = {
 };
 export async function request(
   path,
-  { token, body, signal, file, ttl, download } = {},
+  { token, body, signal, file, ttl, download, digest } = {},
 ) {
   if (!/^\/[a-z]/i.test(path)) throw Error("Invalid API path.");
   const abort = new AbortController();
@@ -35,8 +35,8 @@ export async function request(
         ...(file
           ? {
               "Content-Type": "application/octet-stream",
-              "X-Filename": file.name,
-              "X-Lifetime": String(ttl),
+              ...(digest?{"X-Digest":digest}:{"X-Filename":file.name,
+              "X-Lifetime":String(ttl)}),
             }
           : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -47,7 +47,11 @@ export async function request(
       credentials: "omit",
       signal: abort.signal,
     });
-    if (res.ok && download) return await res.blob();
+    if(res.ok&&download){
+ const blob=await res.blob()
+ if(digest && await (await import('./transfer')).digest(await blob.arrayBuffer())!==res.headers.get('X-Digest'))throw Object.assign(Error("Integrity check failed"),{status:422})
+ return blob
+}
     const data = await res.json().catch(() => null);
     if (!res.ok || !data)
       throw Object.assign(
@@ -67,6 +71,7 @@ export async function request(
 }
 const post = (route, body) => request("/auth/" + route, { body });
 export const auth = {
+  recover:body=>post("recover",body),
   login: (body) => post("login", body),
   register: (body) => post("register", body),
   me: (token) => request("/auth/me", { token }),

@@ -1,3 +1,4 @@
+import {upload} from './transfer';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -62,7 +63,7 @@ export default function LiveChat({
   session,
   api,
   offline,
-  encryptMessage,
+  box,encryptMessage,
   decryptMessage,
 }) {
   const roomName = room?.name || "";
@@ -81,6 +82,7 @@ export default function LiveChat({
 
   const [revision, sync] = useState(0);
   const [options, showOptions] = useState(false);
+  const cancel=useRef(),[progress,setProgress]=useState(0);useEffect(()=>()=>cancel.current?.abort(),[]);
   const [file, setFile] = useState(null);
   const [ttl, setTtl] = useState(0);
   const [sharing, setSharing] = useState(false);
@@ -443,17 +445,10 @@ export default function LiveChat({
         setError("Enter a message of up to 512 bytes.");
         return;
       }
-      if (encryptMessage || decryptHook) {
-        setError("Sharing is unavailable with this encryption provider.");
-        return;
-      }
-      setSharing(true);
-      setError("");
+      setSharing(true);setProgress(0);setError("");cancel.current=new AbortController();
       try {
-        await api(
-          "/rooms/" + roomName + "/items",
-          file ? { file, ttl } : { body: { text: draftCheck.text, ttl } },
-        );
+        if(file)await upload(api,roomName,file,ttl,box,cancel.current.signal,setProgress)
+        else await api("/rooms/"+roomName+"/items",{body:{text:box?box.seal(draftCheck.text):draftCheck.text,ttl}})
         if (!file) setDraft("");
         setFile(null);
         setTtl(0);
@@ -487,7 +482,7 @@ export default function LiveChat({
       try {
         wireText = encryptMessage(displayText, room);
       } catch {
-        setError("Could not prepare message for sending.");
+        setError("Could not encrypt. Try a shorter message.");
         return;
       }
     }
@@ -641,7 +636,7 @@ export default function LiveChat({
                     {!outgoing && (
                       <span className="chat-sender">@{msg.username}</span>
                     )}
-                    <MessageContent
+                    <MessageContent box={box}
                       msg={msg}
                       api={api}
                       offline={offline}
@@ -730,7 +725,7 @@ export default function LiveChat({
           onError={setError}
         />
       )}
-      {sharing && <span role="status">Sending…</span>}
+      {sharing && <span role="status">Sending… {file&&<Button className="plain" onClick={()=>cancel.current.abort()}>Cancel {progress}%</Button>}</span>}
       <form className="chat-composer" onSubmit={handleSend}>
         <Button
           className="icon chat-emoji-toggle"

@@ -1,3 +1,4 @@
+import Voice from './Voice'; import {describe,receive} from './transfer';
 import React, { useEffect, useState, useRef } from "react";
 import { Download, FileText, Timer, Paperclip, X } from "lucide-react";
 import { Button } from "./ui";
@@ -29,6 +30,7 @@ export function useHistorySync({
     const controller = new AbortController();
     let timer;
     async function refresh() {
+      if(document.hidden){timer=setTimeout(refresh,5000);return}
       try {
         const data = await api("/rooms/" + roomName + "/messages?limit=50", {
           signal: controller.signal,
@@ -119,10 +121,10 @@ export function ShareOptions({
     const f = event.target.files[0];
     event.target.value = "";
     if (!f) return;
-    if (!f.size || f.size > 5242880)
-      return onError("Choose a non-empty file up to 5 MiB.");
-    if (!/\.(png|jpe?g|pdf)$/i.test(f.name))
-      return onError("Choose a PNG, JPEG or PDF.");
+    if (!f.size || f.size > 33554432)
+      return onError("Choose a non-empty file up to 32 MiB.");
+    if (!/\.(png|jpe?g|txt|pdf)$/i.test(f.name))
+      return onError("Choose a PNG, JPEG, TXT or PDF.");
     const dot = f.name.lastIndexOf(".");
     const safe =
       f.name
@@ -140,7 +142,7 @@ export function ShareOptions({
           aria-label="Attachment"
           hidden
           ref={input}
-          accept="image/png,image/jpeg,application/pdf"
+          accept="image/png,image/jpeg,application/pdf,text/plain"
           onChange={select}
         />
         <Button
@@ -150,6 +152,7 @@ export function ShareOptions({
         >
           <Paperclip size={17} /> Attach
         </Button>
+        <Voice {...{setFile,onError,disabled}}/>
         <label>
           <Timer size={17} />
           <select
@@ -180,7 +183,7 @@ export function ShareOptions({
           </Button>
         </div>
       ) : (
-        <small>PNG, JPEG or PDF · Up to 5 MiB</small>
+        <small>PNG, JPEG, TXT or PDF · Up to 32 MiB</small>
       )}
       {ttl > 0 && (
         <small>Applies to the next send. Saved copies can remain.</small>
@@ -189,22 +192,33 @@ export function ShareOptions({
   );
 }
 
-export function MessageContent({ msg, api, offline, onError }) {
+export function MessageContent({ box,msg, api, offline, onError }) {
   const [busy, setBusy] = useState(false);
   const pending = useRef(null);
   useEffect(() => () => pending.current?.abort(), []);
-  async function download() {
+  const [audio,play]=useState(null)
+ useEffect(()=>()=>{if(audio)URL.revokeObjectURL(audio)},[audio])
+ if(msg.removed)return <em>Deleted message</em>
+ let info,text=msg.caption??msg.text
+ if(!msg.id&&/^~(file|sekret):/.test(text))return <em>Syncing…</em>
+ try{
+ if(msg.meta)info=describe(msg,box)
+ else if(box&&msg.status==="confirmed")text=box.open(text,msg.username)
+ }catch{return <em>Unable to verify with this device key</em>}
+ const name=info?.name||msg.filename
+ async function download() {
     setBusy(true);
     pending.current = new AbortController();
     try {
-      const blob = await api("/rooms/" + msg.room + "/files/" + msg.id, {
+      const blob = info?await receive(api,msg,info,pending.current.signal):await api("/rooms/" + msg.room + "/files/" + msg.id, {
         download: true,
         signal: pending.current.signal,
       });
       if (pending.current.signal.aborted) return;
+      if(blob.type.startsWith("audio/"))return play(URL.createObjectURL(blob));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = msg.filename;
+      link.download = name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     } catch (err) {
@@ -213,7 +227,8 @@ export function MessageContent({ msg, api, offline, onError }) {
       setBusy(false);
     }
   }
-  if (msg.filename)
+  if(audio)return <audio controls src={audio} style={{maxWidth:"100%"}}/>;
+  if (name)
     return (
       <button
         className="download-file"
@@ -222,15 +237,15 @@ export function MessageContent({ msg, api, offline, onError }) {
       >
         <Download size={18} />
         <span>
-          {busy ? "Downloading…" : msg.filename}
-          <small>{Math.ceil(msg.bytes / 1024)} KiB</small>
+          {busy ? "Downloading…" : name}
+          <small>{Math.ceil((info?.size||msg.bytes) / 1024)} KiB</small>
         </span>
       </button>
     );
   const loading = !msg.id && /^~sekret:[a-f0-9]{28}$/.test(msg.text);
   return (
     <p className="chat-text">
-      {loading ? "Syncing message…" : (msg.caption ?? msg.text)}
+      {loading ? "Syncing message…" : text}
     </p>
   );
 }

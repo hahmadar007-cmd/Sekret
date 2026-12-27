@@ -179,3 +179,23 @@ test("history helper builds cursor paths and filters expired messages", () => {
     ["1", "3"],
   );
 });
+import nacl from "tweetnacl";
+import {channel, fileSecret, sealPart, openPart} from "./cipher.js";
+test("authenticated box rejects edits, different accounts, rooms and reflected senders",()=>{
+ const device=()=>{const pair=nacl.box.keyPair();return {key:Buffer.from(pair.publicKey).toString("base64"),secret:pair.secretKey}};
+ const a=device(), b=device(), c=device();
+ const sender=channel(a,b.key,"room","a"),reader=channel(b,a.key,"room","b");
+ const wire=sender.seal("study 📚");
+ assert(!wire.includes("study"));
+ assert.equal(reader.open(wire,"a"),"study 📚");
+ assert.throws(()=>reader.open(wire,"b"));
+ assert.throws(()=>channel(c,a.key,"room","c").open(wire,"a"));
+ assert.throws(()=>channel(b,a.key,"another","b").open(wire,"a"));
+ assert.throws(()=>reader.open(wire.slice(0,40)+(wire[40]==="A"?"B":"A")+wire.slice(41),"a"));
+ assert.throws(()=>sender.seal("🦉".repeat(100)));
+ const key=fileSecret(),part=sealPart(new Uint8Array([1,2,3]),0,key);
+ assert.deepEqual(Array.from(openPart(part,0,key)),[1,2,3]);
+ assert.throws(()=>openPart(part,1,key));
+ part[25]^=1;
+ assert.throws(()=>openPart(part,0,key));
+});
