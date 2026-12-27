@@ -27,9 +27,12 @@ const chat = {
   timeoutMs: numberSetting('C_TIMEOUT_MS', 3000),
 };
 
-const { verifyToken, authenticate, routes } = createAuth(pool, JWT_SECRET);
-
 const activeSessions = new ActiveSessionRegistry();
+const { verifyToken, authenticate, routes } = createAuth(
+  pool,
+  JWT_SECRET,
+  activeSessions,
+);
 const port = numberSetting('PORT', 3000);
 const app = createApp({ pool, chat, authenticate, activeSessions, routes });
 const server = app.listen(port, '127.0.0.1', () => {
