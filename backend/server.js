@@ -15,7 +15,8 @@ const { DATABASE_URL, JWT_SECRET } = process.env;
 if (!DATABASE_URL) throw new Error('Set DATABASE_URL');
 const pool = new Pool({
   connectionString: DATABASE_URL,
-  connectionTimeoutMillis: 2500,
+  max: 4,
+  connectionTimeoutMillis: 9000,
   statement_timeout: 3000,
   query_timeout: 4000,
 });
@@ -35,10 +36,16 @@ const { verifyToken, authenticate, routes } = createAuth(
 );
 const port = numberSetting('PORT', 3000);
 const app = createApp({ pool, chat, authenticate, activeSessions, routes });
-const server = app.listen(port, '127.0.0.1', () => {
-  console.log('Sekret API listening on 127.0.0.1:' + port);
-  console.log('WebSocket gateway available at ws://127.0.0.1:' + port + '/ws');
-});
+const server = app.listen(
+  port,
+  process.env.HOSTED ? '0.0.0.0' : '127.0.0.1',
+  () => {
+    console.log('Sekret API listening on port ' + port);
+    console.log(
+      'WebSocket gateway available at ws://127.0.0.1:' + port + '/ws',
+    );
+  },
+);
 
 const gateway = attachWebSocketServer({
   server,

@@ -63,7 +63,8 @@ module.exports = function transfers(app, pool, auth, deliver) {
       );
       check(
         Number(quota.mine) + size <= 134217728 &&
-          Number(quota.total) + size <= 1073741824 &&
+          Number(quota.total) + size <=
+            (process.env.HOSTED ? 201326592 : 1073741824) &&
           quota.pending < 4 &&
           quota.files < 500,
         429,
@@ -79,6 +80,7 @@ module.exports = function transfers(app, pool, auth, deliver) {
     } finally {
       db.release();
     }
+    require('./expiry').schedule(1800);
     res.status(201).json({ ref });
   });
   const owned = (req) => [req.params.ref, req.userId, req.target.id];
@@ -129,13 +131,17 @@ module.exports = function transfers(app, pool, auth, deliver) {
     const result = await pool.query(
       'UPDATE transfers SET sending=true WHERE ' +
         where +
-        ' AND (SELECT count(*) FROM parts p WHERE p.ref=transfers.ref)=ceil(size/262144.0)',
+        ' AND (SELECT count(*) FROM parts p WHERE p.ref=transfers.ref)=ceil(size/262144.0) RETURNING ttl',
       owned(req),
     );
     check(result.rowCount, 409);
     req.staged = true;
     req.body = { text: req.params.ref };
-    await deliver(req, res);
+    try {
+      await deliver(req, res);
+    } finally {
+      if (result.rows[0].ttl) require('./expiry').schedule(result.rows[0].ttl);
+    }
   });
   app.get(path + '/:ref/part/:part', auth, member, async (req, res) => {
     const {

@@ -92,7 +92,7 @@ function attachWebSocketServer(options) {
         server,
         path,
         maxPayload,
-        verifyClient: ({origin})=>!process.env.PUBLIC_ORIGIN || origin===process.env.PUBLIC_ORIGIN
+        verifyClient: ({req})=>require('../edge').allowed(req,true)
     });
 
     const clientState = new Map();

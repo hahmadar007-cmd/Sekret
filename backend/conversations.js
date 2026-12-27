@@ -190,6 +190,8 @@ function installConversations(app, pool, auth, sessions, deliver) {
         [req.params.room, req.userId],
       );
       if (!membership) throw new ApiError(403, 'not_a_member');
+      if (process.env.HOSTED && req.is('application/octet-stream'))
+        throw new ApiError(415, 'use_chunk_upload');
       req.roomId = membership.room_id;
       next();
     },
@@ -226,8 +228,13 @@ function installConversations(app, pool, auth, sessions, deliver) {
           ttl,
         ],
       );
+      require('./expiry').schedule(900);
       req.body = { text: ref };
-      await deliver(req, res);
+      try {
+        await deliver(req, res);
+      } finally {
+        if (ttl) require('./expiry').schedule(ttl);
+      }
     },
   );
   app.get('/api/rooms/:room/files/:id', auth, async (req, res) => {

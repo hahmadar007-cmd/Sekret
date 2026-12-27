@@ -5,17 +5,7 @@ const { SessionError } = require('./websocket/connection');
 function createApp({ pool, chat, authenticate, activeSessions, routes }) {
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.PUBLIC_ORIGIN) {
-    app.set('trust proxy', 'loopback');
-    app.use('/api', (req, res, next) => {
-      if (
-        !req.secure ||
-        (req.get('origin') && req.get('origin') !== process.env.PUBLIC_ORIGIN)
-      )
-        return res.status(403).json({ error: 'invalid_origin' });
-      next();
-    });
-  }
+  require('./edge').configure(app);
   app.use(
     '/api',
     require('express-rate-limit').rateLimit({
