@@ -65,11 +65,45 @@ async function check() {
   await call(c, dm + '/messages', null, 403);
   await call(c, dm + '/messages', { text: 'blocked' }, 403);
   assert(!JSON.stringify(await call(c, '/rooms')).includes(left.room.name));
-  const msg = await call(
-    a,
-    dm + '/messages',
-    { text: 'Have you finished the lab?' },
-    201,
+  const nacl = require('tweetnacl');
+  const alice = nacl.box.keyPair(),
+    bob = nacl.box.keyPair(),
+    nonce = nacl.randomBytes(24);
+  const plaintext = 'Have you finished the lab?';
+  const sealed = nacl.box(
+    Buffer.from(plaintext),
+    nonce,
+    bob.publicKey,
+    alice.secretKey,
+  );
+  const wire = 's4:' + Buffer.concat([nonce, sealed]).toString('base64');
+  await call(a, dm + '/messages', { text: plaintext }, 400);
+  const msg = await call(a, dm + '/messages', { text: wire }, 201);
+  const row = (
+    await db.query('SELECT body FROM messages WHERE id=$1', [msg.id])
+  ).rows[0];
+  assert.equal(row.body, wire);
+  assert(!row.body.includes(plaintext));
+  const encoded = Buffer.from(row.body.slice(3), 'base64');
+  assert.equal(
+    Buffer.from(
+      nacl.box.open(
+        encoded.subarray(24),
+        encoded.subarray(0, 24),
+        alice.publicKey,
+        bob.secretKey,
+      ),
+    ).toString(),
+    plaintext,
+  );
+  assert.equal(
+    nacl.box.open(sealed, nonce, alice.publicKey, nacl.box.keyPair().secretKey),
+    null,
+  );
+  sealed[0] ^= 1;
+  assert.equal(
+    nacl.box.open(sealed, nonce, alice.publicKey, bob.secretKey),
+    null,
   );
   const summary = async () =>
     (await call(b, '/rooms')).rooms.find((r) => r.name === left.room.name);
@@ -86,28 +120,33 @@ async function check() {
   await call(c, path + '/join', {});
   await call(c, path + '/leave', {});
   await call(c, path + '/messages', null, 403);
+  await call(a, path + '/join', {});
+  await call(b, path + '/join', {});
+  await call(a, dm + '/items', Buffer.from('%PDF-1.7'), 400, {
+    'X-Filename': 'notes.pdf',
+  });
   const file = Buffer.from('%PDF-1.7\n%%EOF');
   const headers = { 'X-Filename': 'notes.pdf', 'X-Lifetime': '30' };
-  await call(a, dm + '/items', file, 415, {
+  await call(a, path + '/items', file, 415, {
     ...headers,
     'X-Filename': '../notes.pdf',
   });
-  await call(a, dm + '/items', Buffer.from('wrong'), 415, headers);
-  await call(a, dm + '/items', Buffer.alloc(5242881), 413, headers);
-  await call(c, dm + '/items', file, 403, headers);
-  const attachment = await call(a, dm + '/items', file, 201, headers);
-  const download = dm + '/files/' + attachment.id;
+  await call(a, path + '/items', Buffer.from('wrong'), 415, headers);
+  await call(a, path + '/items', Buffer.alloc(5242881), 413, headers);
+  await call(c, path + '/items', file, 403, headers);
+  const attachment = await call(a, path + '/items', file, 201, headers);
+  const download = path + '/files/' + attachment.id;
   assert.deepEqual(await call(b, download), file);
   await call(c, download, null, 404);
   await call(b, '/rooms/general/files/' + attachment.id, null, 404);
-  await call(a, dm + '/items', { text: 'See you in class', ttl: 1 }, 400);
+  await call(a, path + '/items', { text: 'See you in class', ttl: 1 }, 400);
   const timed = await call(
     a,
-    dm + '/items',
+    path + '/items',
     { text: 'See you in class', ttl: 30 },
     201,
   );
-  const history = (await call(b, dm + '/messages')).messages;
+  const history = (await call(b, path + '/messages')).messages;
   assert.equal(history.at(-1).caption, 'See you in class');
   assert.equal(history.at(-2).filename, 'notes.pdf');
   assert.equal(
@@ -119,9 +158,23 @@ async function check() {
     "UPDATE messages SET expires_at=now()-interval '1 second' WHERE id=ANY($1)",
     [ids],
   );
-  assert.equal((await call(b, dm + '/messages')).messages.length, 1);
+  assert.equal((await call(b, path + '/messages')).messages.length, 0);
   assert.equal((await summary()).unread, 0);
   await call(b, download, null, 404);
+  const secret = await call(c, '/auth/recovery-code', { password });
+  const reset = {
+    username: 'visitor',
+    code: secret.code,
+    password: password + '2',
+  };
+  await call('', '/auth/recover', reset);
+  await call(c, '/auth/me', null, 401);
+  await call('', '/auth/recover', reset, 400);
+  await call(b, '/auth/logout', {});
+  await call(b, '/auth/me', null, 401);
+  console.log(
+    'PASS ciphertext round trip, wrong recipient, tampering, single use recovery and logout',
+  );
   await purgeExpired(db);
   assert.equal(
     (

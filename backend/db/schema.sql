@@ -64,4 +64,50 @@ END $$;
 DROP TRIGGER IF EXISTS link_item ON messages;
 CREATE TRIGGER link_item BEFORE INSERT ON messages FOR EACH ROW
  WHEN (NEW.body LIKE '~sekret:%') EXECUTE FUNCTION bind_shared_item();
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch integer NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS public_key text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name varchar(48);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discoverable boolean NOT NULL DEFAULT true;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS reactions (
+ message_id bigint REFERENCES messages(id) ON DELETE CASCADE,
+ user_id bigint REFERENCES users(id), symbol text NOT NULL,
+ PRIMARY KEY(message_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS transfers(
+ ref text PRIMARY KEY, user_id bigint NOT NULL REFERENCES users,
+ room_id bigint NOT NULL REFERENCES rooms, size integer NOT NULL CHECK(size BETWEEN 1 AND 33554432),
+ meta text NOT NULL CHECK(octet_length(meta)<=512), ttl integer NOT NULL CHECK(ttl IN (0,30,300,3600,86400)),
+ staged_at timestamptz DEFAULT now(), sending boolean NOT NULL DEFAULT false,
+ message_id bigint UNIQUE REFERENCES messages ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS owner_quota ON transfers(user_id);
+CREATE TABLE IF NOT EXISTS parts(
+ ref text REFERENCES transfers ON DELETE CASCADE, part integer CHECK(part BETWEEN 0 AND 127),
+ data bytea NOT NULL CHECK(octet_length(data) BETWEEN 1 AND 262200),
+ digest text NOT NULL, PRIMARY KEY(ref,part)
+);
+CREATE OR REPLACE FUNCTION bind_transfer() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE lifetime integer;
+BEGIN
+ UPDATE transfers SET message_id=NEW.id
+ WHERE ref=NEW.body AND user_id=NEW.user_id AND room_id=NEW.room_id AND sending AND message_id IS NULL
+ RETURNING ttl INTO lifetime;
+ IF lifetime>0 THEN NEW.expires_at:=NEW.created_at+make_interval(secs=>lifetime); END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS attach_parts ON messages;
+CREATE TRIGGER attach_parts BEFORE INSERT ON messages FOR EACH ROW
+ WHEN (NEW.body LIKE '~file:%') EXECUTE FUNCTION bind_transfer();
+CREATE OR REPLACE FUNCTION remove_message_data() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ DELETE FROM shared_items WHERE message_id=NEW.id;
+ DELETE FROM transfers WHERE message_id=NEW.id;
+ DELETE FROM reactions WHERE message_id=NEW.id;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS remove_data ON messages;
+CREATE TRIGGER remove_data AFTER UPDATE OF removed ON messages FOR EACH ROW WHEN (NEW.removed) EXECUTE FUNCTION remove_message_data();
 COMMIT;

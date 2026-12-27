@@ -12,6 +12,9 @@ module.exports = function watchExpiry(pool, chat) {
     running = true;
     try {
       await purgeExpired(pool);
+      await pool.query(
+        "DELETE FROM transfers WHERE message_id IS NULL AND staged_at < now()-interval '30 minutes'",
+      );
     } catch {
       console.error('Expiry cleanup failed');
     } finally {

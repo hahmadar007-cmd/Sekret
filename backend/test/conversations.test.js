@@ -141,7 +141,7 @@ function createFakeStore() {
         .map((u) => ({ username: u.username }));
       return { rowCount: found.length, rows: found };
     }
-    if (normalized === 'SELECT id FROM users WHERE username=$1 AND id<>$2') {
+    if (normalized.startsWith('SELECT id FROM users WHERE username=$1 AND id<>$2')) {
       const [peer, userId] = params;
       const u = users.find((x) => x.username === peer && x.id !== String(userId));
       return u ? { rowCount: 1, rows: [{ id: u.id }] } : { rowCount: 0, rows: [] };

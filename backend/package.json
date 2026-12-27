@@ -15,6 +15,7 @@
     "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.16.0",
+    "tweetnacl": "1.0.3",
     "ws": "^8.23.2"
   }
 }
