@@ -1,7 +1,7 @@
 // Only the token in React state authorizes calls. Never persist responses.
 const errors = {
   room_capacity:
-    "All ten server rooms are in use. Open an existing conversation.",
+    "All server rooms are in use. Open an existing conversation.",
   room_taken: "This group already exists. Join it from Public groups.",
   invalid_room: "Choose a different name without the reserved dm_ prefix.",
   unsupported_file: "Choose a PNG, JPEG or PDF with a matching file extension.",

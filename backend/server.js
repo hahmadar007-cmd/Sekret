@@ -47,15 +47,10 @@ const gateway = attachWebSocketServer({
   tcpPort: chat.port,
 });
 
-const { purgeExpired } = require('./conversations');
-const cleanup = () =>
-  purgeExpired(pool).catch(() => console.error('Expiry cleanup failed'));
-cleanup();
-const cleanupTimer = setInterval(cleanup, 60000);
-cleanupTimer.unref();
+const stopExpiry = require('./expiry')(pool, chat);
 
 function shutdown() {
-  clearInterval(cleanupTimer);
+  stopExpiry();
   Promise.resolve(gateway.close())
     .catch(() => {})
     .finally(() => {

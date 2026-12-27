@@ -16,13 +16,15 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
+#include <sys/timerfd.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #define FRAME_HEADER_BYTES 4
 #define MAX_WIRE_FRAME (FRAME_HEADER_BYTES + MAX_FRAME_PAYLOAD)
-#define OUT_QUEUE_CAPACITY 64
-#define EPOLL_BATCH_SIZE 64
+#define OUT_QUEUE_CAPACITY 128
+#define EPOLL_BATCH_SIZE 128
 
 typedef struct {
     uint8_t data[MAX_WIRE_FRAME];
@@ -47,6 +49,7 @@ typedef struct {
     bool initialized;
     int listener_fd;
     int epoll_fd;
+    int timer_fd;
     int signal_fd;
     int wake_fd;
     NetworkCallbacks callbacks;
@@ -58,6 +61,7 @@ static NetworkState g_net = {
     .initialized = false,
     .listener_fd = -1,
     .epoll_fd = -1,
+    .timer_fd = -1,
     .signal_fd = -1,
     .wake_fd = -1,
 };
@@ -283,7 +287,8 @@ static void flush_all_peers(void) {
 }
 
 static bool handle_peer_read(Peer *peer) {
-    for (;;) {
+    /* Level-triggered epoll will return a busy peer in the next batch. */
+    for (unsigned budget = 0; budget < 8; ++budget) {
         ssize_t received = recv(peer->fd,
                                 peer->recv_buf + peer->recv_used,
                                 sizeof(peer->recv_buf) - peer->recv_used,
@@ -342,10 +347,11 @@ static bool handle_peer_read(Peer *peer) {
             peer->recv_used = remaining;
         }
     }
+    return true;
 }
 
 static int accept_pending_clients(void) {
-    for (;;) {
+    for (unsigned budget = 0; budget < 64; ++budget) {
         int client_fd = accept4(g_net.listener_fd, NULL, NULL,
                                 SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (client_fd == -1) {
@@ -393,6 +399,7 @@ static int accept_pending_clients(void) {
         slot->id = id;
         pthread_mutex_unlock(&g_net.lock);
     }
+    return 0;
 }
 
 static int open_listener_socket(uint16_t port) {
@@ -422,6 +429,11 @@ static int open_listener_socket(uint16_t port) {
 
 int network_init(uint16_t port, const NetworkCallbacks *callbacks) {
     sigset_t signals;
+    struct rlimit limits;
+    if (getrlimit(RLIMIT_NOFILE, &limits) || limits.rlim_cur < MAX_CLIENTS + 16) {
+        fputs("Increase the open file limit for client and control descriptors\n", stderr);
+        return -1;
+    }
 
     if (g_net.initialized || port == 0 || callbacks == NULL ||
         callbacks->on_connect == NULL || callbacks->on_frame == NULL ||
@@ -469,7 +481,11 @@ int network_init(uint16_t port, const NetworkCallbacks *callbacks) {
         goto fail_wake;
     }
 
-    if (epoll_add_fd(g_net.signal_fd, EPOLLIN) == -1 ||
+    const struct itimerspec tick = {.it_interval = {.tv_sec=2}, .it_value = {.tv_sec=2}};
+    g_net.timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (g_net.timer_fd < 0 || timerfd_settime(g_net.timer_fd, 0, &tick, NULL) ||
+        epoll_add_fd(g_net.timer_fd, EPOLLIN) == -1 ||
+        epoll_add_fd(g_net.signal_fd, EPOLLIN) == -1 ||
         epoll_add_fd(g_net.wake_fd, EPOLLIN) == -1 ||
         epoll_add_fd(g_net.listener_fd, EPOLLIN) == -1) {
         goto fail_epoll;
@@ -479,6 +495,8 @@ int network_init(uint16_t port, const NetworkCallbacks *callbacks) {
     return 0;
 
 fail_epoll:
+    close_fd(g_net.timer_fd);
+    g_net.timer_fd = -1;
     close_fd(g_net.epoll_fd);
     g_net.epoll_fd = -1;
 fail_wake:
@@ -515,6 +533,13 @@ int network_run(void) {
         for (int i = 0; i < count; ++i) {
             int fd = events[i].data.fd;
             uint32_t ev = events[i].events;
+
+            if (fd == g_net.timer_fd) {
+                uint64_t ticks;
+                if (read(fd, &ticks, sizeof(ticks)) == sizeof(ticks) && g_net.callbacks.on_expiry_tick)
+                    g_net.callbacks.on_expiry_tick();
+                continue;
+            }
 
             if (fd == g_net.signal_fd) {
                 struct signalfd_siginfo info;
@@ -627,6 +652,8 @@ void network_shutdown(void) {
         }
     }
 
+    close_fd(g_net.timer_fd);
+    g_net.timer_fd = -1;
     close_fd(g_net.epoll_fd);
     g_net.epoll_fd = -1;
     close_fd(g_net.wake_fd);

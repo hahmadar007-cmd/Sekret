@@ -3,7 +3,7 @@ const { raw } = require('express');
 const { rateLimit } = require('express-rate-limit');
 const { validName, validText, ApiError } = require('./chat');
 
-const maxRooms = 10; // server/common.h. Names stay allocated until shutdown.
+const maxRooms = 512; // server/common.h. Names stay allocated until shutdown.
 const id = (value) =>
   typeof value === 'string' &&
   /^[1-9]\d{0,18}$/.test(value) &&
