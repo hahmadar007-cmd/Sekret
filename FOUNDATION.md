@@ -1,3 +1,5 @@
+> Historical PR #7 handoff. See [VIVA.md](VIVA.md) for the integrated features, tests, security and local-only scope.
+
 # SEKRET • Sprint 3 handoff
 
 Qasim Valee · UMT Lahore · OS Lab V10

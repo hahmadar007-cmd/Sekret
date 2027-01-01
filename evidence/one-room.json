@@ -1,0 +1,31 @@
+{
+  "scope": "isolated Linux TCP, USER identities",
+  "clients": 200,
+  "rooms": 1,
+  "sent": 600,
+  "deliveries": 120000,
+  "reconnects": 20,
+  "failures": 0,
+  "wall_seconds": 3.454,
+  "workload_seconds": 1.104,
+  "messages_per_second": 544,
+  "daemon_cpu_one_core_percent": 60.71,
+  "p50_ms": 224.35,
+  "p95_ms": 408.78,
+  "rss_kib_by_round": [
+    3968,
+    30540,
+    43960,
+    45404
+  ],
+  "ps_T": [
+    "    PID    SPID TTY          TIME CMD",
+    "     61      61 ?        00:00:00 sekret_server",
+    "     61      62 ?        00:00:00 sekret_server",
+    "     61      63 ?        00:00:00 sekret_server",
+    "     61      64 ?        00:00:00 sekret_server",
+    "     61      65 ?        00:00:00 sekret_server"
+  ],
+  "epoll": true,
+  "timerfd_tick": true
+}

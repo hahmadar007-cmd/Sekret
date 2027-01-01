@@ -3,7 +3,7 @@ const { raw } = require('express');
 const { rateLimit } = require('express-rate-limit');
 const { validName, validText, ApiError } = require('./chat');
 
-const maxRooms = 10; // server/common.h. Names stay allocated until shutdown.
+const maxRooms = 512; // server/common.h. Names stay allocated until shutdown.
 const id = (value) =>
   typeof value === 'string' &&
   /^[1-9]\d{0,18}$/.test(value) &&
@@ -20,10 +20,10 @@ async function createRoom(pool, userId, name, peer) {
     if (peer) {
       const {
         rows: [other],
-      } = await db.query('SELECT id FROM users WHERE username=$1 AND id<>$2', [
-        peer,
-        userId,
-      ]);
+      } = await db.query(
+        'SELECT id FROM users WHERE username=$1 AND id<>$2 AND (discoverable OR EXISTS (SELECT 1 FROM members mine JOIN members theirs USING(room_id) JOIN rooms r ON r.id=mine.room_id WHERE mine.user_id=$2 AND theirs.user_id=users.id AND r.private_pair IS NOT NULL))',
+        [peer, userId],
+      );
       if (!other) throw new ApiError(404, 'unknown_user');
       pair = [String(userId), String(other.id)].sort();
       const {
@@ -77,7 +77,7 @@ SELECT r.id,r.name,COALESCE(peer.username,r.name) AS "displayName",
  latest.created_at AS "lastAt",
  CASE WHEN latest.id IS NULL THEN NULL
       WHEN latest.expires_at IS NOT NULL THEN 'Disappearing message'
-      WHEN latest.filename IS NOT NULL THEN 'Attachment'
+      WHEN latest.filename IS NOT NULL OR latest.body LIKE '~file:%' THEN 'Attachment'
       WHEN r.private_pair IS NOT NULL THEN 'Private message'
       ELSE left(latest.body,90) END AS preview,
  (SELECT count(*)::int FROM messages m WHERE m.room_id=r.id AND m.id>me.read_through
@@ -107,7 +107,7 @@ function installConversations(app, pool, auth, sessions, deliver) {
     if (!validName(req.query.q)) throw new ApiError(400, 'invalid_input');
     const { rows: users } = await pool.query(
       `SELECT username FROM users
-      WHERE id<>$1 AND starts_with(lower(username),lower($2))
+      WHERE id<>$1 AND discoverable AND starts_with(lower(username),lower($2))
       ORDER BY (username=$2) DESC,username LIMIT 20`,
       [req.userId, req.query.q],
     );
@@ -206,6 +206,12 @@ function installConversations(app, pool, auth, sessions, deliver) {
           throw new ApiError(415, 'unsupported_file');
       } else if (!ttl || !validText(req.body?.text))
         throw new ApiError(400, 'invalid_message');
+      if (
+        req.params.room.startsWith('dm_') &&
+        (binary || !require('./privacy').envelope(req.body.text))
+      )
+        throw new ApiError(400, 'encryption_required');
+      req.staged = true;
       const ref = '~sekret:' + opaque();
       await pool.query(
         `INSERT INTO shared_items(ref,user_id,room_id,filename,content,caption,ttl)
@@ -220,8 +226,13 @@ function installConversations(app, pool, auth, sessions, deliver) {
           ttl,
         ],
       );
+      require('./expiry').schedule(900);
       req.body = { text: ref };
-      await deliver(req, res);
+      try {
+        await deliver(req, res);
+      } finally {
+        if (ttl) require('./expiry').schedule(ttl);
+      }
     },
   );
   app.get('/api/rooms/:room/files/:id', auth, async (req, res) => {

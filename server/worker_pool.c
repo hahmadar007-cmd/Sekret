@@ -4,7 +4,7 @@
 
 // A single consumer per shard serializes broadcasts for each room.
 // The epoll thread never blocks on a full queue.
-#define CAPACITY 64
+#define CAPACITY 320
 typedef struct {
     pthread_t thread;
     pthread_mutex_t lock;

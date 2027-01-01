@@ -133,7 +133,10 @@ function compareMessages(a, b) {
   const aTime = a.created_at ? Date.parse(a.created_at) : 0;
   const bTime = b.created_at ? Date.parse(b.created_at) : 0;
   if (aTime !== bTime) return aTime - bTime;
-  return String(a.sequence || "").localeCompare(String(b.sequence || ""));
+  // Two live echoes can arrive in the same millisecond. C sequences are uint64.
+  if (a.sequence == null || b.sequence == null) return 0;
+  const left = BigInt(a.sequence), right = BigInt(b.sequence);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /**

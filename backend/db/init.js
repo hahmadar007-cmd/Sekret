@@ -15,6 +15,6 @@ async function init() {
   }
 }
 init().catch((error) => {
-  console.error(error.message);
+  console.error('Database setup failed', error.code || 'unknown');
   process.exitCode = 1;
 });

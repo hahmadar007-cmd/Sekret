@@ -1,6 +1,6 @@
 # Sekret backend
 
-Use Node 22 or 24, PostgreSQL and the C daemon on Linux or WSL. Keep the services on loopback. Messages are stored in plain text. Use test data only.
+Use Node 22 or 24, PostgreSQL and the C daemon on Linux or WSL. Keep the services on loopback. Group text is readable by the server. Direct chat uses client-side encryption as described in [VIVA.md](../VIVA.md). Use test data only.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Initialization creates users, rooms, members and messages and seeds general, pro
 
 ## Requests
 
-Import Sekret.postman_collection.json. Set username and password locally. POST /api/auth/register and /api/auth/login take username and password as JSON. Use 1–32 letters, digits, underscores or hyphens for usernames, and at least 8 characters up to 72 UTF-8 bytes for passwords. Registration joins general. The database owner manages other memberships. Registration and login allow 5 and 10 attempts per IP per 15 minutes respectively.
+Import Sekret.postman_collection.json. Set username and password locally. POST /api/auth/register and /api/auth/login take username and password as JSON. Use 1–32 letters, digits, underscores or hyphens for usernames, and at least 8 characters up to 72 UTF-8 bytes for passwords. Registration joins general. User-initiated joins and direct chat creation are documented in [Conversations](../CONVERSATIONS.md). Registration and login allow 5 and 10 attempts per IP per 15 minutes respectively.
 
 Copy the login response token into the local token variable. The Bearer token lasts one hour. GET /api/auth/me returns the account. See [WebSocket frames](docs/websocket.md) for the same token over /ws.
 
