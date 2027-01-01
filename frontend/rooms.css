@@ -270,3 +270,22 @@ button.room-row:hover {
     max-height: 46px;
   }
 }
+
+.security {
+  margin: 24px auto;
+  max-width: 440px;
+  padding-bottom: 2rem;
+}
+.security code {
+  display: block;
+  padding: 14px;
+  background: #e5f5e9;
+  color: #253d2c;
+  border-radius: 12px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.shell .security .button {
+  width: 100%;
+}

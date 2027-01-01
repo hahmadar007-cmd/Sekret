@@ -48,6 +48,10 @@ export default function RoomList({ api, onSelect, offline }) {
     const controller = new AbortController();
     let timer;
     async function load() {
+      if (document.hidden) {
+        timer = setTimeout(load, 5000);
+        return;
+      }
       try {
         const data = await api("/rooms", { signal: controller.signal });
         if (!controller.signal.aborted) {

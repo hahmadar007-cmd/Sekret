@@ -1,3 +1,4 @@
+import { Recovery } from "./Security";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -109,6 +110,15 @@ function Credentials({ mode, move, accept, ticket, offline }) {
             {create ? "Sign in instead" : "Create an account"}
           </Button>
         )}
+        {mode === "login" && (
+          <Button
+            className="plain"
+            disabled={busy}
+            onClick={() => move("recover")}
+          >
+            Use recovery code
+          </Button>
+        )}
       </form>
     </Page>
   );
@@ -117,6 +127,7 @@ function App() {
   const [screen, set] = useState("welcome"),
     [session, sign] = useState(null),
     [ticket, setTicket] = useState(null);
+  const logout = React.useCallback(() => sign(null), []);
   const [offline, setOffline] = useState(!navigator.onLine),
     [enabled, enable] = useState(false);
   const [splash, show] = useState(true);
@@ -177,11 +188,7 @@ function App() {
         </div>
       )}
       {session ? (
-        <Conversations
-          session={session}
-          offline={offline}
-          logout={() => sign(null)}
-        />
+        <Conversations session={session} offline={offline} logout={logout} />
       ) : (
         <main
           className={"layout " + (screen === "welcome" ? "" : "detail")}
@@ -201,9 +208,13 @@ function App() {
                     <Button onClick={() => move("login")}>
                       <AtSign size={20} /> Sign in with username
                     </Button>
-                    <Button className="outline" onClick={() => move("phone")}>
+                    <Button
+                      className="outline"
+                      disabled={!enabled}
+                      onClick={() => move("phone")}
+                    >
                       <Smartphone size={19} />
-                      Phone number {!enabled && <small>Coming soon</small>}
+                      Phone number {!enabled && <small>SMS unavailable</small>}
                     </Button>
                     <Button className="plain" onClick={() => move("register")}>
                       Create an account <ArrowRight size={17} />
@@ -235,6 +246,8 @@ function App() {
                   Install app.
                 </p>
               </Page>
+            ) : screen === "recover" ? (
+              <Recovery {...{ move, offline }} />
             ) : screen === "phone" ? (
               <Phone
                 back={() => move("welcome")}

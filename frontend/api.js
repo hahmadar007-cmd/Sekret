@@ -1,7 +1,12 @@
 // Only the token in React state authorizes calls. Never persist responses.
 const errors = {
-  room_capacity:
-    "All ten server rooms are in use. Open an existing conversation.",
+  invalid_transfer: "Check file format, size and remaining upload quota.",
+  invalid_origin: "Open SEKRET from the same local address as its API.",
+  key_changed: "The account key changed. Sign in again to verify it.",
+  unknown_user: "This username is unavailable.",
+  chat_unavailable: "Chat server offline. Your message was not sent.",
+  chat_timeout: "Delivery timed out. Check history before retrying.",
+  room_capacity: "All server rooms are in use. Open an existing conversation.",
   room_taken: "This group already exists. Join it from Public groups.",
   invalid_room: "Choose a different name without the reserved dm_ prefix.",
   unsupported_file: "Choose a PNG, JPEG or PDF with a matching file extension.",
@@ -19,7 +24,7 @@ const errors = {
 };
 export async function request(
   path,
-  { token, body, signal, file, ttl, download } = {},
+  { token, body, signal, file, ttl, download, digest } = {},
 ) {
   if (!/^\/[a-z]/i.test(path)) throw Error("Invalid API path.");
   const abort = new AbortController();
@@ -35,8 +40,9 @@ export async function request(
         ...(file
           ? {
               "Content-Type": "application/octet-stream",
-              "X-Filename": file.name,
-              "X-Lifetime": String(ttl),
+              ...(digest
+                ? { "X-Digest": digest }
+                : { "X-Filename": file.name, "X-Lifetime": String(ttl) }),
             }
           : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -47,7 +53,17 @@ export async function request(
       credentials: "omit",
       signal: abort.signal,
     });
-    if (res.ok && download) return await res.blob();
+    if (res.ok && download) {
+      const blob = await res.blob();
+      if (
+        digest &&
+        (await (
+          await import("./transfer")
+        ).digest(await blob.arrayBuffer())) !== res.headers.get("X-Digest")
+      )
+        throw Object.assign(Error("Integrity check failed"), { status: 422 });
+      return blob;
+    }
     const data = await res.json().catch(() => null);
     if (!res.ok || !data)
       throw Object.assign(
@@ -67,6 +83,7 @@ export async function request(
 }
 const post = (route, body) => request("/auth/" + route, { body });
 export const auth = {
+  recover: (body) => post("recover", body),
   login: (body) => post("login", body),
   register: (body) => post("register", body),
   me: (token) => request("/auth/me", { token }),
