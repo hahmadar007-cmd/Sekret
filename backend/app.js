@@ -5,6 +5,15 @@ const { SessionError } = require('./websocket/connection');
 function createApp({ pool, chat, authenticate, activeSessions, routes }) {
   const app = express();
   app.disable('x-powered-by');
+  require('./edge').configure(app);
+  app.use(
+    '/api',
+    require('express-rate-limit').rateLimit({
+      windowMs: 60000,
+      limit: 900,
+      message: { error: 'rate_limited' },
+    }),
+  );
   app.use(express.json({ limit: '8kb' }));
 
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
@@ -45,9 +54,9 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
     if (!member) return res.status(403).json({ error: 'not_a_member' });
     const { rows } = await pool.query(
       `SELECT m.id,r.name AS room,u.username,m.body AS text,m.sequence,m.created_at,
-    m.expires_at,i.filename,octet_length(i.content) AS bytes,i.caption
+    m.expires_at,i.filename,octet_length(i.content) AS bytes,i.caption,t.meta,t.size
     FROM messages m JOIN rooms r ON r.id=m.room_id JOIN users u ON u.id=m.user_id
-    LEFT JOIN shared_items i ON i.message_id=m.id
+    LEFT JOIN shared_items i ON i.message_id=m.id LEFT JOIN transfers t ON t.message_id=m.id
     WHERE m.room_id=$1 AND (m.expires_at IS NULL OR m.expires_at>now()) AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT $3`,
       [member.room_id, before, Number(limit) + 1],
     );
@@ -77,6 +86,12 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
     if (!member.rowCount) throw new ApiError(403, 'not_a_member');
 
     const { user_id, room_id } = member.rows[0];
+    if (
+      room.startsWith('dm_') &&
+      !req.staged &&
+      !require('./privacy').envelope(text)
+    )
+      throw new ApiError(400, 'encryption_required');
 
     // Prefer the persistent WebSocket TCP session when this user is already
     // registered with the C server so HTTP does not open a conflicting short-lived USER.
@@ -142,6 +157,8 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
     }
   }
 
+
+  require('./transfers')(app, pool, authenticate, deliver);
   app.use((req, res) => res.status(404).json({ error: 'not_found' }));
   app.use((err, req, res, next) => {
     if (err instanceof ApiError)

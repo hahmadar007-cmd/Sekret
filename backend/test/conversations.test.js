@@ -141,7 +141,7 @@ function createFakeStore() {
         .map((u) => ({ username: u.username }));
       return { rowCount: found.length, rows: found };
     }
-    if (normalized === 'SELECT id FROM users WHERE username=$1 AND id<>$2') {
+    if (normalized.startsWith('SELECT id FROM users WHERE username=$1 AND id<>$2')) {
       const [peer, userId] = params;
       const u = users.find((x) => x.username === peer && x.id !== String(userId));
       return u ? { rowCount: 1, rows: [{ id: u.id }] } : { rowCount: 0, rows: [] };
@@ -466,8 +466,8 @@ test('group creation, capacity limit, joining, leaving, history pagination, and 
   const roomsAfterRead = await request('alice', '/api/rooms');
   assert.equal(roomsAfterRead.body.rooms.find((r) => r.name === 'os').unread, 0);
 
-  // Room capacity limit enforced at MAX_ROOMS = 10
-  while (store.rooms.length < 10) {
+  // Room capacity limit enforced at MAX_ROOMS = 512
+  while (store.rooms.length < 512) {
     const res = await request('alice', '/api/rooms', { body: { name: `extra-${store.rooms.length}` } });
     assert.equal(res.status, 201);
   }
@@ -541,12 +541,12 @@ test('PostgreSQL schema migration preserves data and enforces Sprint 3 constrain
   const schemaName = `sekret_s3_${process.pid}_${Date.now()}`;
   await pool.query(`CREATE SCHEMA "${schemaName}"`);
   t.after(async () => {
+    client.release(true);
     await pool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
     await pool.end();
   });
 
   const client = await pool.connect();
-  t.after(() => client.release());
   await client.query(`SET search_path TO "${schemaName}"`);
 
   const schemaSql = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');

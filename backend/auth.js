@@ -3,22 +3,26 @@ const jwt = require('jsonwebtoken');
 const { rateLimit } = require('express-rate-limit');
 const { validName } = require('./chat');
 
-function createAuth(pool, secret) {
+function createAuth(pool, secret, sessions) {
   if (!secret || secret.length < 32)
     throw Error('Set JWT_SECRET (32+ characters)');
+  const dummy = bcrypt.hashSync(
+    require('node:crypto').randomBytes(24).toString('hex'),
+    12,
+  );
   const app = require('express').Router();
   async function verifyToken(token) {
-    const { sub, username } = jwt.verify(token, secret, {
+    const { sub, username, epoch, exp } = jwt.verify(token, secret, {
       algorithms: ['HS256'],
     });
     if (!validName(username) || !/^[0-9]+$/.test(sub))
       throw Error('Invalid identity');
     const result = await pool.query(
-      'SELECT 1 FROM users WHERE id=$1 AND username=$2',
-      [sub, username],
+      'SELECT 1 FROM users WHERE id=$1 AND username=$2 AND session_epoch=$3',
+      [sub, username, epoch],
     );
     if (!result.rowCount) throw Error('Unknown identity');
-    return { userId: sub, username };
+    return { userId: sub, username, exp };
   }
   async function authenticate(req, res, next) {
     try {
@@ -68,15 +72,19 @@ function createAuth(pool, secret) {
     const {
       rows: [u],
     } = await pool.query(
-      'SELECT id,password_hash FROM users WHERE username=$1',
+      'SELECT id,password_hash,session_epoch FROM users WHERE username=$1',
       [username],
     );
-    if (!u || !(await bcrypt.compare(password, u.password_hash)))
+    if (!(await bcrypt.compare(password, u?.password_hash || dummy)) || !u)
       return res.status(401).json({ error: 'invalid_credentials' });
-    const token = jwt.sign({ sub: String(u.id), username }, secret, {
-      expiresIn: '1h',
-      algorithm: 'HS256',
-    });
+    const token = jwt.sign(
+      { sub: String(u.id), username, epoch: u.session_epoch },
+      secret,
+      {
+        expiresIn: '1h',
+        algorithm: 'HS256',
+      },
+    );
     res.json({ token, user: { id: u.id, username } });
   });
   app.get('/api/auth/me', authenticate, async (req, res) => {
@@ -89,6 +97,7 @@ function createAuth(pool, secret) {
     res.json({ user });
   });
 
+  require('./account')(app, pool, authenticate, sessions);
   return { verifyToken, authenticate, routes: app };
 }
 module.exports = { createAuth };

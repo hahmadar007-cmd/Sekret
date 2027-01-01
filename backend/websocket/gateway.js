@@ -91,7 +91,8 @@ function attachWebSocketServer(options) {
     const wss = new WebSocketServer({
         server,
         path,
-        maxPayload
+        maxPayload,
+        verifyClient: ({req})=>require('../edge').allowed(req,true)
     });
 
     const clientState = new Map();
@@ -146,11 +147,13 @@ function attachWebSocketServer(options) {
         let cleanedUp = false;
         let registeredUsername = null;
 
-        let authTimer = null;
+        let authTimer = null, expiryTimer, windowStart=Date.now(), commands=0;
+        let inFlight=0;
 
         const cleanup = () => {
             if (cleanedUp) return;
             cleanedUp = true;
+            clearTimeout(expiryTimer);
 
             const previousRoom = session ? session.currentRoom : null;
             clientState.delete(ws);
@@ -226,6 +229,12 @@ function attachWebSocketServer(options) {
         });
 
         ws.on('message', async (rawData, isBinary) => {
+            if(Date.now()-windowStart>=10000){commands=0;windowStart=Date.now()}
+            if(++commands>80 || inFlight>=16){ws.close(1008,'rate_limited');return}
+            ++inFlight;
+            try { await handle(rawData,isBinary) } finally {--inFlight}
+        });
+        async function handle(rawData,isBinary) {
             if (cleanedUp) return;
             if (isBinary) {
                 send(formatWsError('invalid_json', 'Binary frames are not supported'));
@@ -319,6 +328,7 @@ function attachWebSocketServer(options) {
                     await newSession.connect();
                     if (cleanedUp) return;
 
+                    if(verified.exp)expiryTimer=setTimeout(()=>rejectAndClose('invalid_token','Session expired'),Math.max(0,verified.exp*1000-Date.now()));
                     authenticated = true;
                     authenticating = false;
                     if (authTimer) {
@@ -382,6 +392,9 @@ function attachWebSocketServer(options) {
                 }
 
                 if (msg.type === 'message') {
+                    if(session.currentRoom?.startsWith('dm_')&&!require('../privacy').envelope(msg.text)){
+                        send(formatWsError('invalid_message','Encrypted envelope required'));return;
+                    }
                     await session.sendMessage(msg.text);
                     return;
                 }
@@ -393,7 +406,7 @@ function attachWebSocketServer(options) {
                 const errMsg = err && err.message ? err.message : 'Request failed';
                 send(formatWsError(code, errMsg));
             }
-        });
+        }
     });
 
     const close = () => {

@@ -201,7 +201,7 @@ class ActiveSessionRegistry {
                 `User ${username} has an active WebSocket session in another room`
             );
         }
-        const delivered = await session.sendMessage(text);
+        const delivered = await session.sendMessage(text, room);
         return { handled: true, delivered };
     }
 
@@ -524,7 +524,7 @@ class ChatTcpSession {
      *
      * @param {string} text
      */
-    async sendMessage(text) {
+    async sendMessage(text, expectedRoom = null) {
         if (!this.registered) {
             throw new SessionError('unauthenticated', 'Session is not registered with chat server');
         }
@@ -538,6 +538,12 @@ class ChatTcpSession {
                 throw new SessionError('not_in_room', 'Join a room before sending messages');
             }
             const targetRoom = this.currentRoom;
+            // Check after earlier joins/leaves have completed, inside the serialized command.
+            if (expectedRoom !== null && targetRoom !== expectedRoom)
+                throw new SessionError('session_active_different_room', 'Room changed');
+            if (targetRoom.startsWith('dm_') && !require('../privacy').envelope(text) &&
+                !(expectedRoom && /^~(sekret|file):[a-f0-9-]+$/.test(text)))
+                throw new SessionError('invalid_message', 'Private envelope required');
             const ack = await this._sendAndWait(
                 'msg_ack',
                 `MSG ${validation.text}`,
