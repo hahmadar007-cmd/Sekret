@@ -1,8 +1,12 @@
 # Sekret
 
-## Mobile app (Sprint 3)
+## Sprint 3 local integration · UMT V10
 
-Run `docker compose up --build` and open http://localhost:8080. See [the handoff](FOUNDATION.md) for secure phone setup, test results and module contracts. Qasim owns the PWA and onboarding, Ahmad live chat, Hadi rooms and history, and Muzammil authentication and privacy. Codex assisted development and testing. The [conversation handoff](CONVERSATIONS.md) covers public groups, direct chats, history, unread counts, timed messages and file sharing. Local checks passed for C, 26 backend tests, 10 frontend tests and two Chromium sessions. Physical mobile installation is pending.
+Run `docker compose up --build` from this directory. Open http://localhost:8080 in **two separate browser profiles**, create distinct usernames, then sign in. Try a public group first. For a private conversation, search for the other username and compare both device fingerprints in person before confirming. Generate a single-use recovery code under Account security and keep it offline. Stop with `docker compose down` to retain the data and local keys.
+
+Read [VIVA.md](VIVA.md) for the message path, C changes, benchmarks, recovery and encryption limits. [Conversations](CONVERSATIONS.md) covers rooms, history, unread counts, timed messages and attachments. [Foundation](FOUNDATION.md) records the earlier app design and service layout. Use disposable lab data. SMS is disabled. Physical installation, an independent security review and teammate review are pending.
+
+Linux verification covered 32 backend and 13 frontend tests, production build, two browser profiles, PostgreSQL restart and a real daemon outage. Two 200-peer TCP runs recorded 80,000 and 120,000 verified deliveries. See [raw samples](evidence/). The browser integration and capacity tests are separate.
 
 Sekret is a C chat server for the Operating Systems Lab. The Sprint 1 build runs on Ubuntu (including WSL 2) and uses POSIX sockets, Linux `epoll`, and a pthread worker pool.
 
