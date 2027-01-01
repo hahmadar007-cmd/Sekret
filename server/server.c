@@ -13,7 +13,8 @@
 
 #include <inttypes.h>
 
-#define WORKER_COUNT 2
+#define WORKER_COUNT 4
+static ClientId expiry_listener;
 
 static void send_reply(ClientId id, const char *reply)
 {
@@ -148,6 +149,16 @@ static void handle_frame(ClientId id, const char *payload, size_t length)
     memcpy(command, payload, length);
     command[length] = '\0';
 
+    if (strcmp(command, "WATCH EXPIRY") == 0 && !client.username[0]) {
+        if (expiry_listener && expiry_listener != id) {
+            send_reply(id, "ERR BUSY");
+            return;
+        }
+        expiry_listener = id;
+        send_reply(id, "OK WATCH");
+        return;
+    }
+    if (id == expiry_listener) return;
     if (strncmp(command, "USER ", 5) == 0) {
         set_username(&client, command + 5);
     } else if (client.username[0] == '\0') {
@@ -163,8 +174,15 @@ static void handle_frame(ClientId id, const char *payload, size_t length)
     }
 }
 
+/* No database credentials in the daemon. The API rechecks absolute SQL deadlines. */
+static void expiry_tick(void)
+{
+    if (expiry_listener) send_reply(expiry_listener, "EXPIRE");
+}
+
 static void handle_disconnect(ClientId id)
 {
+    if (id == expiry_listener) expiry_listener = 0;
     Client client;
     if (client_get(id, &client) == 0 && client.room_id != NO_ROOM) {
         if (room_leave(client.room_id, id) != 0) {
@@ -203,6 +221,7 @@ static int run_server(uint16_t port, const sigset_t *signals)
         .on_connect = client_add,
         .on_frame = handle_frame,
         .on_disconnect = handle_disconnect,
+        .on_expiry_tick = expiry_tick,
     };
     client_init();
 

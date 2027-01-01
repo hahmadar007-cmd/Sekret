@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MAX_CLIENTS 50
-#define MAX_ROOMS 10
+#define MAX_CLIENTS 320
+#define MAX_ROOMS 512
 #define MAX_USERNAME 32
 #define MAX_ROOM_NAME 32
 #define MAX_MESSAGE 512
@@ -42,6 +42,7 @@ typedef struct {
     ClientId (*on_connect)(int socket_fd);
     void (*on_frame)(ClientId id, const char *payload, size_t length);
     void (*on_disconnect)(ClientId id);
+    void (*on_expiry_tick)(void);
 } NetworkCallbacks;
 
 typedef void (*ChatJobHandler)(const ChatJob *job);
