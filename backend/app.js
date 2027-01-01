@@ -1,3 +1,4 @@
+const { roomWrite } = require('./room-write');
 const express = require('express');
 const { ApiError, sendMessage, validName, validText } = require('./chat');
 const { SessionError } = require('./websocket/connection');
@@ -141,20 +142,23 @@ function createApp({ pool, chat, authenticate, activeSessions, routes }) {
       }
     }
 
-    const sequence = await sendMessage(chat, { username, room, text });
-    // Delivery already happened. Never resend automatically on a storage failure.
-    try {
-      const result = await pool.query(
-        `INSERT INTO messages (room_id, user_id, body, sequence)
-         VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-        [room_id, user_id, text, sequence],
-      );
-      res
-        .status(201)
-        .json({ ...result.rows[0], room, username, text, sequence });
-    } catch {
-      throw new ApiError(503, 'delivered_storage_unconfirmed');
-    }
+    return roomWrite(room, () => new ApiError(503, 'c_server_busy'), async () => {
+      if (req.aborted || res.destroyed) return;
+      const sequence = await sendMessage(chat, { username, room, text });
+      // Delivery already happened. Never resend automatically on a storage failure.
+      try {
+        const result = await pool.query(
+          `INSERT INTO messages (room_id, user_id, body, sequence)
+           VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+          [room_id, user_id, text, sequence],
+        );
+        res
+          .status(201)
+          .json({ ...result.rows[0], room, username, text, sequence });
+      } catch {
+        throw new ApiError(503, 'delivered_storage_unconfirmed');
+      }
+    });
   }
 
 

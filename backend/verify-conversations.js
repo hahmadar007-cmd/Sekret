@@ -241,6 +241,18 @@ async function check() {
   assert.equal((await call(b, path + '/messages')).messages.length, 0);
   assert.equal((await summary()).unread, 0);
   await call(b, download, null, 404);
+  // Use real simultaneous requests, then compare durable cursor order with C.
+  const sent = [];
+  for (let round = 0; round < 5; round++) {
+    const pair = await Promise.all([a, b].map((token, i) =>
+      call(token, path + '/messages', { text: 'race-' + round + '-' + i }, 201)));
+    sent.push(...pair);
+  }
+  const orderedRows = (await call(a, path + '/messages')).messages;
+  const expected = sent.sort((x, y) => Number(x.sequence) - Number(y.sequence));
+  assert.equal(new Set(expected.map(m => m.sequence)).size, 10);
+  assert.deepEqual(orderedRows.map(m => m.text), expected.map(m => m.text));
+  console.log('PASS concurrent senders, database cursor order matches C');
   const secret = await call(c, '/auth/recovery-code', { password });
   const reset = {
     username: 'visitor',

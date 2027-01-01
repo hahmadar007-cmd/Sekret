@@ -1,5 +1,7 @@
 'use strict';
 
+const { roomWrite } = require('../room-write');
+
 const net = require('net');
 const {
     FrameDecoder,
@@ -544,46 +546,51 @@ class ChatTcpSession {
             if (targetRoom.startsWith('dm_') && !require('../privacy').envelope(text) &&
                 !(expectedRoom && /^~(sekret|file):[a-f0-9-]+$/.test(text)))
                 throw new SessionError('invalid_message', 'Private envelope required');
-            const ack = await this._sendAndWait(
-                'msg_ack',
-                `MSG ${validation.text}`,
-                (frame) =>
-                    frame.room === targetRoom &&
-                    frame.username === this.username &&
-                    frame.text === validation.text
-            );
+            return roomWrite(targetRoom,
+                () => new SessionError('c_server_busy', 'Room write queue full or expired'),
+                async () => {
+                    const ack = await this._sendAndWait(
+                        'msg_ack',
+                        `MSG ${validation.text}`,
+                        (frame) =>
+                            frame.room === targetRoom &&
+                            frame.username === this.username &&
+                            frame.text === validation.text
+                    );
 
-            // Persist only after receiving the matching C server acknowledgement.
-            // Do not resend to the C server if database persistence fails.
-            const persist = typeof this.chat.saveMessage === 'function'
-                ? (params) => this.chat.saveMessage(params)
-                : (params) => defaultPersistMessage(this.pool, params);
+                    // Persist only after receiving the matching C server acknowledgement.
+                    // Do not resend to the C server if database persistence fails.
+                    const persist = typeof this.chat.saveMessage === 'function'
+                        ? (params) => this.chat.saveMessage(params)
+                        : (params) => defaultPersistMessage(this.pool, params);
 
-            let saved = null;
-            try {
-                saved = await persist({
-                    userId: this.userId,
-                    username: this.username,
-                    room: ack.room,
-                    sequence: ack.sequence,
-                    text: ack.text
+                    let saved = null;
+                    try {
+                        saved = await persist({
+                            userId: this.userId,
+                            username: this.username,
+                            room: ack.room,
+                            sequence: ack.sequence,
+                            text: ack.text
+                        });
+                    } catch (err) {
+                        if (err instanceof SessionError) throw err;
+                        throw new SessionError(
+                            'database_error',
+                            err.message || 'Message was delivered but database persistence failed'
+                        );
+                    }
+
+                    return {
+                        room: ack.room,
+                        sequence: ack.sequence,
+                        username: ack.username,
+                        text: ack.text,
+                        id: saved && saved.id,
+                        created_at: saved && saved.created_at
+                    };
                 });
-            } catch (err) {
-                if (err instanceof SessionError) throw err;
-                throw new SessionError(
-                    'database_error',
-                    err.message || 'Message was delivered but database persistence failed'
-                );
-            }
 
-            return {
-                room: ack.room,
-                sequence: ack.sequence,
-                username: ack.username,
-                text: ack.text,
-                id: saved && saved.id,
-                created_at: saved && saved.created_at
-            };
         });
     }
 
